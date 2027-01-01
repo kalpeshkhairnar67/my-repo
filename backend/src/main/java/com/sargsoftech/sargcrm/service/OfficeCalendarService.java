@@ -44,13 +44,21 @@ public class OfficeCalendarService {
     }
 
     @Transactional(readOnly = true)
+    public Map<LocalDate, CalendarDayType> overrides(LocalDate from, LocalDate to) {
+        if (to.isBefore(from)) {
+            return Map.of();
+        }
+        return calendar.findAllByDateBetweenOrderByDateAsc(from, to)
+                .stream()
+                .collect(Collectors.toMap(OfficeCalendarDay::getDate, OfficeCalendarDay::getDayType));
+    }
+
+    @Transactional(readOnly = true)
     public int countWorkingDays(LocalDate from, LocalDate to) {
         if (to.isBefore(from)) {
             return 0;
         }
-        Map<LocalDate, CalendarDayType> overrides = calendar.findAllByDateBetweenOrderByDateAsc(from, to)
-                .stream()
-                .collect(Collectors.toMap(OfficeCalendarDay::getDate, OfficeCalendarDay::getDayType));
+        Map<LocalDate, CalendarDayType> overrides = overrides(from, to);
         int count = 0;
         for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
             CalendarDayType override = overrides.get(day);

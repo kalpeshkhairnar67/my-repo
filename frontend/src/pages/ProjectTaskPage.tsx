@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { StatusState, UploadProgress } from '../components/StatusState';
+import { RecordDetails, RecordDetailsDialog } from '../components/RecordDetailsDialog';
 import type { DailyReport, DirectoryUser, ProjectFile, ProjectRecord, TaskComment, TaskRecord } from '../types';
 
 export function ProjectTaskPage() {
@@ -18,6 +19,7 @@ export function ProjectTaskPage() {
   const [projectFiles, setProjectFiles] = useState<ProjectFile[]>([]);
   const [taskFiles, setTaskFiles] = useState<ProjectFile[]>([]);
   const [selectedReportId, setSelectedReportId] = useState('');
+  const [reportEmployeeFilter, setReportEmployeeFilter] = useState('');
   const [reportFiles, setReportFiles] = useState<ProjectFile[]>([]);
   const [comment, setComment] = useState('');
   const [loading, setLoading] = useState(true);
@@ -29,6 +31,13 @@ export function ProjectTaskPage() {
     () => projects.find((project) => project.id === selectedProjectId) ?? null,
     [projects, selectedProjectId],
   );
+  const selectedReport = reports.find((report) => report.id === selectedReportId) ?? null;
+  const reportMembers = selectedProject?.members.filter((member) =>
+    ['EMPLOYEE', 'TEAM_LEADER', 'PROJECT_MANAGER'].includes(member.role)) ?? [];
+  const defaultReportUserId = reportMembers.some((member) => member.userId === user?.id)
+    ? user?.id ?? ''
+    : reportMembers.find((member) => member.role === 'EMPLOYEE')?.userId ?? '';
+  const visibleReports = reports.filter((report) => !reportEmployeeFilter || report.userId === reportEmployeeFilter);
   const canCreateProject = user?.role === 'ADMIN' || user?.role === 'PROJECT_MANAGER';
   const canManageTasks = user?.role === 'ADMIN' || user?.role === 'PROJECT_MANAGER' || user?.role === 'TEAM_LEADER';
 
@@ -236,6 +245,7 @@ export function ProjectTaskPage() {
     try {
       await api.createDailyReport(token, {
         projectId: selectedProjectId,
+        userId: canManageTasks ? String(form.get('userId') ?? '') : undefined,
         reportDate: String(form.get('reportDate')),
         workDone: String(form.get('workDone')),
         hours: Number(form.get('hours')),
@@ -320,8 +330,8 @@ export function ProjectTaskPage() {
           <label>Start date<input name="startDate" type="date" required /></label>
           <label>End date<input name="endDate" type="date" /></label>
           <label>Modules<input name="modules" placeholder="Design, API, QA" /></label>
-          <fieldset className="project-member-selector">
-            <legend>Members</legend>
+          <details className="project-member-details">
+            <summary>Team members · {selectedMemberIds.length} selected</summary>
             <div className="project-member-list">
               {directory.filter((person) => ['EMPLOYEE', 'TEAM_LEADER', 'PROJECT_MANAGER'].includes(person.role)).map((person) => (
                 <label className="project-member-option" key={person.id}>
@@ -333,8 +343,7 @@ export function ProjectTaskPage() {
                 </label>
               ))}
             </div>
-            <small>{selectedMemberIds.length} member{selectedMemberIds.length === 1 ? '' : 's'} selected</small>
-          </fieldset>
+          </details>
           <label>Description<textarea name="description" rows={2} required maxLength={2000} /></label>
           <label>Requirements<textarea name="requirements" rows={2} required /></label>
         </div>
@@ -409,6 +418,13 @@ export function ProjectTaskPage() {
 
       {selectedProject && <form className="panel daily-report-form" onSubmit={(event) => void createReport(event)}>
         <h2>Submit a daily report</h2>
+        {canManageTasks && <label>Employee
+          <select name="userId" required defaultValue={defaultReportUserId}>
+            {reportMembers.map((member) => <option key={member.userId} value={member.userId}>
+              {member.displayName}{member.userId === user?.id ? ' · You' : ''}
+            </option>)}
+          </select>
+        </label>}
         <label>Date<input name="reportDate" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} /></label>
         <label>Hours<input name="hours" type="number" step="0.25" min="0" max="24" required /></label>
         <label>Work done<textarea name="workDone" rows={3} required maxLength={3000} /></label>
@@ -417,15 +433,37 @@ export function ProjectTaskPage() {
         <button type="submit" className="button button-primary">Submit report</button>
       </form>}
       <section className="panel">
-        <h2>Daily reports</h2>
-        {reports.length === 0 ? <p className="muted">No daily reports are visible in this scope.</p> : (
+        <div className="panel-heading"><div><h2>Daily reports</h2><p>Submitted work summaries and attachments.</p></div>
+          <label className="report-filter">Employee
+            <select value={reportEmployeeFilter} onChange={(event) => setReportEmployeeFilter(event.target.value)}>
+              <option value="">All employees</option>
+              {[...new Map(reports.map((report) => [report.userId, report.userName])).entries()]
+                .map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+        </div>
+        {reports.length === 0 ? <p className="muted">No daily reports are visible in this scope.</p>
+          : visibleReports.length === 0 ? <p className="muted">No reports match this employee.</p> : (
           <div className="table-scroll"><table className="data-table">
-            <thead><tr><th>Date</th><th>Employee</th><th>Project</th><th>Hours</th><th>Work done</th><th>Blockers</th><th>Next plan</th><th>Files</th></tr></thead>
-            <tbody>{reports.map((report) => <tr key={report.id}><td>{report.reportDate}</td><td>{report.userName}</td><td>{report.projectName}</td><td>{report.hours}</td><td>{report.workDone}</td><td>{report.blockers || '—'}</td><td>{report.nextPlan || '—'}</td><td><button type="button" className="task-title-button" onClick={() => setSelectedReportId(report.id)}>Files</button>{report.userId === user?.id && <label className="file-upload-button compact">Upload<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" disabled={uploadProgress !== null} onChange={(event) => void attachFile('report', report.id, event.target.files?.[0])} /></label>}</td></tr>)}</tbody>
+            <thead><tr><th>Date</th><th>Employee</th><th>Project</th><th>Hours</th><th>Summary</th><th>Details</th></tr></thead>
+            <tbody>{visibleReports.map((report) => <tr key={report.id}><td>{report.reportDate}</td><td>{report.userName}</td><td>{report.projectName}</td><td>{report.hours}</td><td><span className="report-summary">{report.workDone}</span></td><td><button type="button" className="button button-secondary" onClick={() => setSelectedReportId(report.id)}>Advanced View</button></td></tr>)}</tbody>
           </table></div>
         )}
-        {selectedReportId && <div className="report-files"><h3>Selected report attachments</h3><FileList files={reportFiles} onDownload={(file) => void downloadFile(file)} /></div>}
       </section>
+      <RecordDetailsDialog open={Boolean(selectedReport)} title={selectedReport?.userName ?? 'Daily report'}
+        eyebrow="Project report" onClose={() => setSelectedReportId('')}>
+        {selectedReport && <>
+          <RecordDetails fields={[
+            ['Report date', selectedReport.reportDate], ['Project', selectedReport.projectName], ['Employee', selectedReport.userName],
+            ['Submitted by', selectedReport.createdByName],
+            ['Hours', selectedReport.hours], ['Work done', selectedReport.workDone], ['Blockers', selectedReport.blockers],
+            ['Next plan', selectedReport.nextPlan], ['Submitted', new Date(selectedReport.createdAt).toLocaleString()],
+          ]} />
+          {(selectedReport.userId === user?.id || canManageTasks) && <label className="file-upload-button">Upload report attachment<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" disabled={uploadProgress !== null} onChange={(event) => void attachFile('report', selectedReport.id, event.target.files?.[0])} /></label>}
+          <h3>Attachments</h3>
+          <FileList files={reportFiles} onDownload={(file) => void downloadFile(file)} />
+        </>}
+      </RecordDetailsDialog>
     </div>
   );
 }

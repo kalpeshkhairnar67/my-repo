@@ -11,6 +11,7 @@ import com.sargsoftech.sargcrm.entity.AttendancePolicy;
 import com.sargsoftech.sargcrm.entity.AttendanceSession;
 import com.sargsoftech.sargcrm.entity.AttendanceType;
 import com.sargsoftech.sargcrm.entity.AttendanceWorkMode;
+import com.sargsoftech.sargcrm.entity.CalendarDayType;
 import com.sargsoftech.sargcrm.entity.UserAccount;
 import com.sargsoftech.sargcrm.exception.ApiException;
 import com.sargsoftech.sargcrm.repository.AttendanceSessionRepository;
@@ -24,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -182,6 +184,8 @@ public class AttendanceService {
         Instant start = date.atStartOfDay(zone).toInstant();
         Instant end = date.plusDays(1).atStartOfDay(zone).toInstant();
         Instant now = clock.instant();
+        Map<LocalDate, CalendarDayType> calendarOverrides = calendar.overrides(date, date);
+        boolean workingDay = isWorkingDay(date, calendarOverrides);
 
         Map<String, List<AttendanceSession>> sessionsByUser = sessions
                 .findAllByStartedAtGreaterThanEqualAndStartedAtLessThanOrderByStartedAtAsc(start, end)
@@ -211,7 +215,7 @@ public class AttendanceService {
                             .orElse(null);
                     String status = attended ? "Present"
                             : approvedLeave.contains(user.getId()) ? "On leave"
-                            : dayStatus(date, daySessions, now, policy, zone);
+                            : dayStatus(date, daySessions, now, policy, zone, workingDay);
                     return new AttendanceTeamMemberResponse(
                             user.getId(),
                             user.getEmployeeId(),
@@ -401,6 +405,7 @@ public class AttendanceService {
                 .with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
         Instant rangeStart = weekStart.atStartOfDay(zone).toInstant();
         Instant rangeEnd = weekStart.plusWeeks(1).atStartOfDay(zone).toInstant();
+        Map<LocalDate, CalendarDayType> calendarOverrides = calendar.overrides(weekStart, weekStart.plusDays(6));
         List<AttendanceSession> weekSessions = sessions
                 .findAllByUser_IdAndStartedAtGreaterThanEqualAndStartedAtLessThanOrderByStartedAtAsc(
                         userId, rangeStart, rangeEnd);
@@ -421,7 +426,9 @@ public class AttendanceService {
                     .filter(session -> session.getSessionType() == AttendanceType.OVERTIME)
                     .mapToLong(session -> countedDuration(session, now, policy))
                     .sum();
-            days.add(new AttendanceDayResponse(date, dayStatus(date, daily, now, policy, zone), regular, overtime));
+            days.add(new AttendanceDayResponse(
+                    date, dayStatus(date, daily, now, policy, zone, isWorkingDay(date, calendarOverrides)),
+                    regular, overtime));
             regularThisWeek += regular;
             overtimeThisWeek += overtime;
         }
@@ -449,9 +456,10 @@ public class AttendanceService {
             List<AttendanceSession> daily,
             Instant now,
             AttendancePolicy policy,
-            ZoneId zone
+            ZoneId zone,
+            boolean workingDay
     ) {
-        if (!calendar.isWorkingDay(date)) {
+        if (!workingDay) {
             return "Holiday";
         }
         long regularSeconds = daily.stream()
@@ -473,6 +481,12 @@ public class AttendanceService {
         }
         boolean anySession = !daily.isEmpty();
         return anySession ? "Late" : "Absent";
+    }
+
+    private boolean isWorkingDay(LocalDate date, Map<LocalDate, CalendarDayType> overrides) {
+        CalendarDayType override = overrides.get(date);
+        return override == CalendarDayType.WORKING_SATURDAY
+                || (override == null && date.getDayOfWeek() != DayOfWeek.SUNDAY);
     }
 
     private long countedDuration(AttendanceSession session, Instant now, AttendancePolicy policy) {

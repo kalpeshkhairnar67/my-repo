@@ -6,6 +6,16 @@ import { useAuth } from '../auth/AuthContext';
 import { StatusState, UploadProgress } from '../components/StatusState';
 import type { ChatMessage, ConversationSummary, DirectoryUser } from '../types';
 
+const messageDateFormatter = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  dateStyle: 'medium',
+});
+const messageTimeFormatter = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
   const byId = new Map(current.map((message) => [message.id, message]));
   incoming.forEach((message) => byId.set(message.id, message));
@@ -25,7 +35,6 @@ export function MessagesPage() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [sendError, setSendError] = useState('');
   const [userSearch, setUserSearch] = useState('');
-  const [conversationSearch, setConversationSearch] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachment, setAttachment] = useState<File | null>(null);
   const attachmentInput = useRef<HTMLInputElement>(null);
@@ -59,13 +68,8 @@ export function MessagesPage() {
     const privateConversations = conversations
       .filter((conversation) => conversation.kind === 'PRIVATE')
       .sort((first, second) => (second.lastMessageAt ?? '').localeCompare(first.lastMessageAt ?? ''));
-    const query = conversationSearch.trim().toLowerCase();
-    const visiblePrivate = query
-      ? privateConversations.filter((conversation) =>
-        `${conversation.otherUserName ?? ''} ${conversation.lastMessage ?? ''}`.toLowerCase().includes(query))
-      : privateConversations.slice(0, 4);
-    return [...(general ? [general] : []), ...visiblePrivate];
-  }, [conversationSearch, conversations]);
+    return [...(general ? [general] : []), ...privateConversations.slice(0, 4)];
+  }, [conversations]);
 
   const loadConversations = useCallback(async () => {
     if (!token) return;
@@ -271,11 +275,6 @@ export function MessagesPage() {
       {error && <p className="form-error" role="alert">{error}</p>}
       <section className="messages-layout">
         <aside className="messages-list panel" aria-label="Conversations">
-          <label className="message-search">Search conversations
-            <input type="search" value={conversationSearch}
-              onChange={(event) => setConversationSearch(event.target.value)}
-              placeholder="Find a chat by name" aria-label="Search conversations" />
-          </label>
           <label className="message-search">Search people
             <input value={userSearch} onChange={(event) => setUserSearch(event.target.value)}
               placeholder="Name or role" aria-label="Search people" />
@@ -287,7 +286,7 @@ export function MessagesPage() {
               </button>
             ))}
           </div>}
-          <h2>Conversations</h2>
+          <h2>Conversations <small>Latest 4 private chats</small></h2>
           {visibleConversations.map((conversation) => (
             <button
               type="button"
@@ -296,16 +295,35 @@ export function MessagesPage() {
               onClick={() => setSelectedId(conversation.id)}
               disabled={sending}
             >
-              <strong>{conversation.kind === 'GENERAL' ? conversation.name : conversation.otherUserName}</strong>
-              <span>{conversation.lastMessage ?? 'No messages yet'}</span>
+              <span className={`conversation-avatar${conversation.kind === 'GENERAL' ? ' conversation-avatar-general' : ''}`}>
+                {conversation.kind === 'GENERAL'
+                  ? '#'
+                  : (conversation.otherUserName ?? '?').slice(0, 2).toUpperCase()}
+              </span>
+              <span className="conversation-details">
+                <strong>{conversation.kind === 'GENERAL' ? conversation.name : conversation.otherUserName}</strong>
+                <small>{conversation.lastMessage ?? 'No messages yet'}</small>
+              </span>
+              {conversation.kind === 'GENERAL' && <span className="conversation-kind">Group</span>}
               {conversation.unreadCount > 0 && <b>{conversation.unreadCount}</b>}
             </button>
           ))}
-          {conversationSearch.trim() && visibleConversations.length === (conversations.some((conversation) => conversation.kind === 'GENERAL') ? 1 : 0)
-            && <p className="muted">No other conversations match your search.</p>}
         </aside>
         <section className="message-thread panel">
-          <h2>{selected?.kind === 'GENERAL' ? selected.name : selected?.otherUserName ?? 'Select a conversation'}</h2>
+          <header className="message-thread-header">
+            <span className={`conversation-avatar message-thread-avatar${selected?.kind === 'GENERAL' ? ' conversation-avatar-general' : ''}`}>
+              {selected?.kind === 'GENERAL' ? '#'
+                : (selected?.otherUserName ?? '?').slice(0, 2).toUpperCase()}
+            </span>
+            <div>
+              <h2>{selected?.kind === 'GENERAL' ? selected.name : selected?.otherUserName ?? 'Select a conversation'}</h2>
+              <p>{selected?.kind === 'GENERAL' ? 'Team channel' : selected ? 'Private conversation' : 'Choose a conversation to get started'}
+                {selected && <> · <span className={`message-connection${socketConnected ? ' message-connection-active' : ''}`}>
+                  <i />{socketConnected ? 'Active' : 'Connecting'}
+                </span></>}
+              </p>
+            </div>
+          </header>
           <div className="message-history" ref={messageHistoryRef} aria-live="polite"
             onScroll={(event) => {
               const element = event.currentTarget;
@@ -319,12 +337,8 @@ export function MessagesPage() {
               : messages.length === 0 ? <p className="message-empty-state">No messages yet. Start the conversation.</p>
                 : messages.map((message, index) => {
               const previous = messages[index - 1];
-              const day = new Intl.DateTimeFormat('en-IN', {
-                timeZone: 'Asia/Kolkata', dateStyle: 'medium',
-              }).format(new Date(message.sentAt));
-              const previousDay = previous ? new Intl.DateTimeFormat('en-IN', {
-                timeZone: 'Asia/Kolkata', dateStyle: 'medium',
-              }).format(new Date(previous.sentAt)) : '';
+              const day = messageDateFormatter.format(new Date(message.sentAt));
+              const previousDay = previous ? messageDateFormatter.format(new Date(previous.sentAt)) : '';
               const ownMessage = message.senderId === user?.id;
               const senderName = ownMessage ? 'You' : message.senderName;
               const senderRole = ownMessage ? user?.role : message.senderRole;
@@ -333,14 +347,15 @@ export function MessagesPage() {
                   {day !== previousDay && <p className="message-day">{day}</p>}
                   <article className={`chat-message${ownMessage ? ' chat-message-own' : ''}`}>
                     <div className="chat-sender">
-                      <span className="message-avatar">{senderName.slice(0, 2).toUpperCase()}</span>
+                      <span className="message-avatar"
+                        style={{ backgroundColor: `hsl(${[...senderName].reduce((hash, char) => hash + char.charCodeAt(0), 0) % 360} 58% 52%)` }}>
+                        {senderName.slice(0, 2).toUpperCase()}
+                      </span>
                       <div><strong>{senderName}</strong><small>{senderRole?.replace(/_/g, ' ')}</small></div>
                     </div>
                     <p>{message.body}</p>
                     {message.attachmentId && <button type="button" className="attachment-link" onClick={() => void downloadAttachment(message)}><Paperclip size={13} /> {message.attachmentName}</button>}
-                    <small>{new Intl.DateTimeFormat('en-IN', {
-                      timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit',
-                    }).format(new Date(message.sentAt))}
+                    <small>                    {messageTimeFormatter.format(new Date(message.sentAt))}
                       {ownMessage && (message.readAt ? ' · Read' : message.deliveredAt ? ' · Delivered' : ' · Sent')}
                     </small>
                   </article>

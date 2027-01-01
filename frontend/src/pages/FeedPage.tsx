@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, webSocketUrl } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { StatusState } from '../components/StatusState';
+import { RecordDetails, RecordDetailsDialog } from '../components/RecordDetailsDialog';
 import type { FeedRecord, Role } from '../types';
 
 const FEED_MANAGERS: Role[] = ['ADMIN', 'HR'];
@@ -11,6 +12,7 @@ const FEED_MANAGERS: Role[] = ['ADMIN', 'HR'];
 export function FeedPage() {
   const { token, user } = useAuth();
   const [items, setItems] = useState<FeedRecord[]>([]);
+  const [selected, setSelected] = useState<FeedRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const canManage = user ? FEED_MANAGERS.includes(user.role) : false;
@@ -88,15 +90,28 @@ export function FeedPage() {
         {items.length === 0 && <p className="muted">No feed updates yet.</p>}
         {items.map((item) => (
           <article key={item.id} className="feed-page-item">
-            <div>
+            <div className="record-preview">
               <strong>{item.title}</strong>
-              <span>{new Date(item.startsAt).toLocaleString()} · {item.place} · by {item.authorName}</span>
+              <span className="record-preview-meta">{new Date(item.startsAt).toLocaleString()} · {item.place} · by {item.authorName}</span>
               <p>{item.description}</p>
             </div>
-            {canManage && <button type="button" className="icon-button" aria-label={`Delete ${item.title}`} onClick={() => void remove(item.id)}><Trash2 size={15} /></button>}
+            <div className="record-actions">
+              <button type="button" className="button button-secondary" onClick={() => setSelected(item)}>Advanced View</button>
+              {canManage && <button type="button" className="icon-button" aria-label={`Delete ${item.title}`} onClick={() => void remove(item.id)}><Trash2 size={15} /></button>}
+            </div>
           </article>
         ))}
       </section>
+      <RecordDetailsDialog open={Boolean(selected)} title={selected?.title ?? 'Feed update'}
+        eyebrow="Company feed" onClose={() => setSelected(null)}>
+        {selected && <RecordDetails fields={[
+          ['Title', selected.title],
+          ['Date and time', new Date(selected.startsAt).toLocaleString()],
+          ['Place', selected.place],
+          ['Posted by', selected.authorName],
+          ['Description', selected.description],
+        ]} />}
+      </RecordDetailsDialog>
     </div>
   );
 }

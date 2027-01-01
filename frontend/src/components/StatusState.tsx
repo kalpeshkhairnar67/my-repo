@@ -11,6 +11,7 @@ export function StatusState({ title, message, loading = false, onRetry }: Status
   if (loading) {
     return (
       <div className="loading-skeleton" role="status" aria-label={title ?? 'Loading records'}>
+        <p className="loading-skeleton-label">Loading live records…</p>
         <span className="skeleton-heading" />
         <span />
         <span />

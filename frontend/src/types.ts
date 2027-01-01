@@ -282,6 +282,8 @@ export interface DailyReport {
   projectName: string;
   userId: string;
   userName: string;
+  createdById: string;
+  createdByName: string;
   reportDate: string;
   workDone: string;
   hours: number;

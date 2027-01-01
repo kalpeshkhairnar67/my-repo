@@ -31,7 +31,8 @@ public final class ProjectResponses {
     }
 
     public record DailyReport(String id, String projectId, String projectName, String userId,
-                              String userName, LocalDate reportDate, String workDone, BigDecimal hours,
+                              String userName, String createdById, String createdByName,
+                              LocalDate reportDate, String workDone, BigDecimal hours,
                               String blockers, String nextPlan, Instant createdAt) {
     }
 }

@@ -21,20 +21,27 @@ type FloatingStyle = CSSProperties & {
 const floatingPositionKey = 'sargcrm:floating-message-position';
 
 function readFloatingPosition(): FloatingPosition | null {
-  const stored = localStorage.getItem(floatingPositionKey);
-  if (!stored) return null;
   try {
+    const stored = localStorage.getItem(floatingPositionKey);
+    if (!stored) return null;
     const parsed: unknown = JSON.parse(stored);
     if (typeof parsed === 'object' && parsed !== null
       && 'right' in parsed && typeof parsed.right === 'number' && Number.isFinite(parsed.right)
       && 'bottom' in parsed && typeof parsed.bottom === 'number' && Number.isFinite(parsed.bottom)) {
-      return { right: Math.max(8, parsed.right), bottom: Math.max(8, parsed.bottom) };
+      return {
+        right: Math.max(8, Math.min(window.innerWidth - 72, parsed.right)),
+        bottom: Math.max(8, Math.min(window.innerHeight - 56, parsed.bottom)),
+      };
     }
   } catch {
-    localStorage.removeItem(floatingPositionKey);
+    console.error('Could not read the saved Messages button position.');
     return null;
   }
-  localStorage.removeItem(floatingPositionKey);
+  try {
+    localStorage.removeItem(floatingPositionKey);
+  } catch (cause) {
+    console.error('Could not clear the invalid Messages button position.', cause);
+  }
   return null;
 }
 
@@ -166,7 +173,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     clearDragTimer();
     if (dragging.current) {
       if (floatingPositionRef.current) {
-        localStorage.setItem(floatingPositionKey, JSON.stringify(floatingPositionRef.current));
+        try {
+          localStorage.setItem(floatingPositionKey, JSON.stringify(floatingPositionRef.current));
+        } catch (cause) {
+          console.error('Could not save the Messages button position.', cause);
+        }
       }
       suppressClick.current = true;
     }

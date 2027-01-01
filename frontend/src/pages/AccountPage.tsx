@@ -221,12 +221,16 @@ function Profile({ user, token, targetUserId }: {
       <section className="panel profile-files">
         <div><h2>Private documents</h2><p className="muted">PDF, image, and Office documents up to 5 MB are stored privately.</p></div>
         {canEditProfile && <div className="profile-file-upload">
-          <input
+          <label className="profile-file-picker">
+            <span>Choose a document</span>
+            <strong>{selectedFile?.name ?? 'No file selected'}</strong>
+            <input
             key={fileInputKey}
             type="file"
             accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
             onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
-          />
+            />
+          </label>
           <button type="button" className="button button-secondary" disabled={!selectedFile || uploading} onClick={() => void uploadFile()}>
             {uploading ? `Uploading ${uploadProgress ?? 0}%` : 'Upload document'}
           </button>

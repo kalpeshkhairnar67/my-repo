@@ -31,7 +31,6 @@ export function LeavePage() {
   const loadSequence = useRef(0);
   const hasLoaded = useRef(false);
   const isPeopleAdmin = user?.role === 'ADMIN' || user?.role === 'HR';
-  const canEditPolicy = user?.role === 'ADMIN';
 
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!token) return;
@@ -136,20 +135,6 @@ export function LeavePage() {
     }
   }
 
-  async function savePolicy(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!token || !policy) return;
-    setSaving(true);
-    setError('');
-    try {
-      setPolicy(await api.updateLeavePolicy(token, policy));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Leave policy could not be saved');
-    } finally {
-      setSaving(false);
-    }
-  }
-
   const canDecide = (item: LeaveRequestRecord) => {
     if (!user || item.status !== 'PENDING' || item.applicantId === user.id) return false;
     if (user.role === 'ADMIN') return item.applicantRole === 'HR';
@@ -162,14 +147,6 @@ export function LeavePage() {
     if (!approvalView || loading) return;
     document.getElementById('leave-requests')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [approvalView, loading]);
-  const approvedByMonth = requests.filter((item) => item.status === 'APPROVED').reduce<Record<string, number>>((months, item) => {
-    const month = item.startDate.slice(0, 7);
-    months[month] = (months[month] ?? 0) + item.requestedDays;
-    return months;
-  }, {});
-  const chartMonths = Object.entries(approvedByMonth).sort(([first], [second]) => first.localeCompare(second)).slice(-6);
-  const maxMonthDays = Math.max(1, ...chartMonths.map(([, days]) => days));
-
   if (loading) return <StatusState loading />;
   if (error && balances.length === 0 && requests.length === 0) {
     return <StatusState message={error} onRetry={() => void load()} />;
@@ -212,18 +189,6 @@ export function LeavePage() {
         {policy && <p className="muted">A certificate is required for sick leave exceeding {policy.sickCertificateAfterDays} working days.</p>}
       </section>
 
-      {policy && <section className="panel">
-        <h2>Leave policy</h2>
-        {canEditPolicy ? (
-          <form className="policy-form" onSubmit={(event) => void savePolicy(event)}>
-            <label>Paid days per year<input type="number" min={0} max={365} value={policy.paidDaysPerYear} onChange={(event) => setPolicy({ ...policy, paidDaysPerYear: Number(event.target.value) })} /></label>
-            <label>Sick days per year<input type="number" min={0} max={365} value={policy.sickDaysPerYear} onChange={(event) => setPolicy({ ...policy, sickDaysPerYear: Number(event.target.value) })} /></label>
-            <label>Certificate threshold (working days)<input type="number" min={0} max={365} value={policy.sickCertificateAfterDays} onChange={(event) => setPolicy({ ...policy, sickCertificateAfterDays: Number(event.target.value) })} /></label>
-            <button type="submit" className="button button-primary" disabled={saving}>{saving ? 'Saving…' : 'Save policy'}</button>
-          </form>
-        ) : <p className="muted">{policy.paidDaysPerYear} paid and {policy.sickDaysPerYear} sick days per year.</p>}
-      </section>}
-
       <section className="panel">
         <h2 id="leave-requests">{approvalView ? 'Leave approvals' : 'Leave history and approvals'}</h2>
         {visibleRequests.length === 0 ? <p className="muted">{approvalView ? 'No pending leave requests need your decision.' : 'No leave requests have been submitted.'}</p> : (
@@ -248,16 +213,6 @@ export function LeavePage() {
         )}
       </section>
 
-      <section className="panel">
-        <h2>Approved leave by month</h2>
-        {chartMonths.length === 0 ? <p className="muted">No approved leave has been recorded yet.</p> : (
-          <div className="monthly-chart leave-monthly-chart" role="img" aria-label="Approved leave by month">
-            {chartMonths.map(([month, days]) => <div className="chart-column" key={month} title={`${month}: ${days} days`}>
-              <i style={{ height: `${Math.max(3, (days / maxMonthDays) * 100)}%` }} /><small>{month}</small>
-            </div>)}
-          </div>
-        )}
-      </section>
     </div>
   );
 }

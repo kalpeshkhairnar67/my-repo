@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { StatusState, UploadProgress } from '../components/StatusState';
+import { RecordDetails, RecordDetailsDialog } from '../components/RecordDetailsDialog';
 import type {
   ComplaintRecord, HiringCandidate, HrFile, OnboardingRecord, PerformanceRecord, UserProfile,
 } from '../types';
@@ -18,6 +19,7 @@ export function PeopleOperationsPage() {
 function ComplaintsPage() {
   const { token, user } = useAuth();
   const [records, setRecords] = useState<ComplaintRecord[]>([]);
+  const [selected, setSelected] = useState<ComplaintRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const isHr = user?.role === 'ADMIN' || user?.role === 'HR';
@@ -56,9 +58,10 @@ function ComplaintsPage() {
     if (!token) return;
     const values = new FormData(form);
     try {
-      await api.decideComplaint(token, record.id,
+      const updated = await api.decideComplaint(token, record.id,
         String(values.get('status')) as ComplaintRecord['status'], String(values.get('resolution') ?? ''));
-      await load();
+      setRecords((current) => current.map((item) => item.id === updated.id ? updated : item));
+      setSelected(updated);
     } catch (cause) {
       setError(message(cause, 'Complaint could not be updated'));
     }
@@ -82,27 +85,42 @@ function ComplaintsPage() {
     </form>
     <section className="panel"><h2>{isHr ? 'Submitted concerns' : 'My concerns'}</h2>
       {records.length === 0 ? <p className="muted">No concerns have been submitted.</p> : records.map((record) => (
-        <article className="user-row" key={record.id}>
-          <div><strong>{record.subject}</strong><p>{record.category} · {record.urgency} · {record.status.replace('_', ' ')}</p>
-            <p>{record.description}</p><small>{record.anonymous ? 'Anonymous' : record.submitterName} · {new Date(record.submittedAt).toLocaleDateString()}</small>
-            {record.resolution && <p className="notice">{record.resolution}</p>}
+        <article className="record-list-card" key={record.id}>
+          <div className="record-preview">
+            <strong>{record.subject}</strong>
+            <span className="record-preview-meta">{record.category} · {record.urgency} · {record.status.replace('_', ' ')} · {record.anonymous ? 'Anonymous' : record.submitterName}</span>
+            <p>{record.description}</p>
           </div>
-          {isHr && <form className="auth-form" onSubmit={(event) => { event.preventDefault(); void decide(record, event.currentTarget); }}>
-            <label>Status<select name="status" defaultValue={record.status}>
-              <option value="OPEN">Open</option><option value="IN_REVIEW">In review</option><option value="RESOLVED">Resolved</option><option value="CLOSED">Closed</option>
-            </select></label>
-            <label>Resolution note<textarea name="resolution" defaultValue={record.resolution} maxLength={2000} rows={2} /></label>
-            <button className="button button-secondary" type="submit">Save decision</button>
-          </form>}
+          <button type="button" className="button button-secondary" onClick={() => setSelected(record)}>Advanced View</button>
         </article>
       ))}
     </section>
+    <RecordDetailsDialog open={Boolean(selected)} title={selected?.subject ?? 'Concern'}
+      eyebrow="Submitted concern" onClose={() => setSelected(null)}>
+      {selected && <>
+        <RecordDetails fields={[
+          ['Category', selected.category], ['Urgency', selected.urgency], ['Status', selected.status.replace('_', ' ')],
+          ['Submitted by', selected.anonymous ? 'Anonymous' : selected.submitterName],
+          ['Submitted', new Date(selected.submittedAt).toLocaleString()],
+          ['Description', selected.description], ['Resolution', selected.resolution],
+        ]} />
+        {isHr && <form className="auth-form" onSubmit={(event) => { event.preventDefault(); void decide(selected, event.currentTarget); }}>
+          <label>Status<select name="status" defaultValue={selected.status}>
+            <option value="OPEN">Open</option><option value="IN_REVIEW">In review</option><option value="RESOLVED">Resolved</option><option value="CLOSED">Closed</option>
+          </select></label>
+          <label>Resolution note<textarea name="resolution" defaultValue={selected.resolution} maxLength={2000} rows={3} /></label>
+          <button className="button button-secondary" type="submit">Save decision</button>
+        </form>}
+      </>}
+    </RecordDetailsDialog>
   </div>;
 }
 
 function PerformancePage() {
   const { token, user } = useAuth();
   const [records, setRecords] = useState<PerformanceRecord[]>([]);
+  const [selected, setSelected] = useState<PerformanceRecord | null>(null);
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const canReview = user?.role === 'ADMIN' || user?.role === 'HR'
@@ -124,37 +142,50 @@ function PerformancePage() {
     const formElement = event.currentTarget;
     const values = new FormData(formElement);
     try {
-      await api.addPerformanceReview(token, record.userId, Number(values.get('rating')), String(values.get('review')));
+      const updated = await api.addPerformanceReview(token, record.userId, Number(values.get('rating')), String(values.get('review')));
       formElement.reset();
-      await load();
+      setRecords((current) => current.map((item) => item.userId === updated.userId ? updated : item));
+      setSelected(updated);
     } catch (cause) {
       setError(message(cause, 'Performance review could not be saved'));
     }
   }
 
   if (loading) return <StatusState loading />;
+  const visibleRecords = records.filter((record) =>
+    `${record.displayName} ${record.role.replace(/_/g, ' ')}`.toLowerCase().includes(search.trim().toLowerCase()));
   return <div className="page-stack">
     <header className="welcome-row"><div><p className="eyebrow">Growth</p><h1>Performance</h1>
-      <p className="muted">Task delivery indicators and documented review history.</p></div></header>
+      <p className="muted">Task delivery indicators and documented review history.</p></div>
+      <input className="record-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search employees" aria-label="Search employees" />
+    </header>
     {error && <p className="form-error" role="alert">{error}</p>}
-    {records.length === 0 ? <section className="panel"><p className="muted">No performance records are visible in your scope.</p></section>
-      : records.map((record) => <section className="panel" key={record.userId}>
-        <div className="panel-heading"><div><h2>{record.displayName}</h2><p>{record.role.replace('_', ' ')}</p></div>
-          <strong>{record.averageRating?.toFixed(1) ?? '—'} / 5 average rating</strong></div>
-        <div className="project-summary-stats">
-          <span><b>{record.completedTasks}/{record.taskCount}</b> tasks complete</span>
-          <span><b>{record.delayedTasks}</b> overdue tasks</span>
+    {visibleRecords.length === 0 ? <section className="panel"><p className="muted">{records.length ? 'No employees match your search.' : 'No performance records are visible in your scope.'}</p></section>
+      : <section className="panel"><h2>Team performance</h2>{visibleRecords.map((record) => <article className="record-list-card" key={record.userId}>
+        <div className="record-preview"><strong>{record.displayName}</strong>
+          <span className="record-preview-meta">{record.role.replace(/_/g, ' ')} · {record.averageRating?.toFixed(1) ?? '—'} / 5 · {record.completedTasks}/{record.taskCount} tasks complete · {record.delayedTasks} overdue</span>
         </div>
-        {record.reviews.map((item) => <article className="task-comment" key={item.id}>
+        <button type="button" className="button button-secondary" onClick={() => setSelected(record)}>Advanced View</button>
+      </article>)}</section>}
+    <RecordDetailsDialog open={Boolean(selected)} title={selected?.displayName ?? 'Performance'}
+      eyebrow="Performance record" onClose={() => setSelected(null)}>
+      {selected && <>
+        <RecordDetails fields={[
+          ['Role', selected.role.replace(/_/g, ' ')], ['Tasks completed', `${selected.completedTasks} of ${selected.taskCount}`],
+          ['Overdue tasks', selected.delayedTasks], ['Average rating', selected.averageRating?.toFixed(1) ?? '—'],
+        ]} />
+        <h3>Reviews</h3>
+        {selected.reviews.length === 0 ? <p className="muted">No reviews recorded.</p> : selected.reviews.map((item) => <article className="task-comment" key={item.id}>
           <strong>{item.rating}/5 · {item.reviewerName}</strong><p>{item.review}</p>
           <small>{new Date(item.createdAt).toLocaleDateString()}</small>
         </article>)}
-        {canReview && <form className="comment-compose" onSubmit={(event) => void review(event, record)}>
+        {canReview && <form className="comment-compose" onSubmit={(event) => void review(event, selected)}>
           <label>Rating<select name="rating" defaultValue="5"><option value="5">5 · Excellent</option><option value="4">4 · Strong</option><option value="3">3 · Meets expectations</option><option value="2">2 · Needs improvement</option><option value="1">1 · Unsatisfactory</option></select></label>
-          <input name="review" aria-label={`Review for ${record.displayName}`} required maxLength={2000} placeholder="Write a review" />
+          <input name="review" aria-label={`Review for ${selected.displayName}`} required maxLength={2000} placeholder="Write a review" />
           <button className="button button-secondary" type="submit">Add review</button>
         </form>}
-      </section>)}
+      </>}
+    </RecordDetailsDialog>
   </div>;
 }
 
@@ -266,19 +297,31 @@ function HiringPage() {
           <td><select aria-label={`Stage for ${candidate.fullName}`} value={candidate.status} onChange={(event) => void changeStatus(candidate.id, event.target.value as HiringCandidate['status'])}>
             <option value="NEW">New</option><option value="SCREENING">Screening</option><option value="INTERVIEW">Interview</option><option value="SELECTED">Selected</option><option value="REJECTED">Rejected</option>
           </select></td>
-          <td><button type="button" className="button button-secondary" onClick={() => setSelected(candidate)}>View files</button>
+          <td><button type="button" className="button button-secondary" onClick={() => setSelected(candidate)}>Advanced View</button>
             <label className="file-upload-button compact">{uploadingCandidateId === candidate.id ? `Uploading ${uploadProgress ?? 0}%` : 'Upload'}<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" disabled={Boolean(uploadingCandidateId)} onChange={(event) => void upload(candidate.id, event.target.files?.[0])} /></label></td>
         </tr>)}</tbody>
       </table></div>}
       {uploadProgress !== null && <UploadProgress label="Candidate document" value={uploadProgress} />}
-      {selected && <div className="report-files"><h3>{selected.fullName} documents</h3><HrFileList files={candidateFiles} token={token} /></div>}
     </section>
+    <RecordDetailsDialog open={Boolean(selected)} title={selected?.fullName ?? 'Candidate'}
+      eyebrow="Hiring candidate" onClose={() => setSelected(null)}>
+      {selected && <>
+        <RecordDetails fields={[
+          ['Position', selected.jobTitle], ['Stage', selected.status], ['Email', selected.email], ['Phone', selected.phone],
+          ['Experience', `${selected.experienceYears} years`], ['Skills', selected.skills], ['Source', selected.source],
+          ['Added', new Date(selected.createdAt).toLocaleString()],
+        ]} />
+        <h3>Candidate documents</h3>
+        <HrFileList files={candidateFiles} token={token} />
+      </>}
+    </RecordDetailsDialog>
   </div>;
 }
 
 function OnboardingPage() {
   const { token, user } = useAuth();
   const [records, setRecords] = useState<OnboardingRecord[]>([]);
+  const [selected, setSelected] = useState<OnboardingRecord | null>(null);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploadingRecordId, setUploadingRecordId] = useState('');
@@ -287,11 +330,12 @@ function OnboardingPage() {
   const isHr = user?.role === 'ADMIN' || user?.role === 'HR';
 
   const load = useCallback(async () => {
-    if (!token) return;
+    if (!token) return [];
     const available = await api.onboardings(token);
     setRecords(available);
     if (isHr) setUsers((await api.users(token)).filter((person) => person.active
       && ['EMPLOYEE', 'TEAM_LEADER', 'PROJECT_MANAGER'].includes(person.role)));
+    return available;
   }, [isHr, token]);
 
   useEffect(() => {
@@ -319,8 +363,9 @@ function OnboardingPage() {
   async function setCompleted(record: OnboardingRecord, itemId: string, completed: boolean) {
     if (!token) return;
     try {
-      await api.updateOnboardingItem(token, record.id, itemId, completed);
-      await load();
+      const updated = await api.updateOnboardingItem(token, record.id, itemId, completed);
+      setRecords((current) => current.map((item) => item.id === updated.id ? updated : item));
+      setSelected(updated);
     } catch (cause) {
       setError(message(cause, 'Checklist item could not be updated'));
     }
@@ -333,7 +378,8 @@ function OnboardingPage() {
     setError('');
     try {
       await api.uploadOnboardingFile(token, recordId, file, setUploadProgress);
-      await load();
+      const updated = await load();
+      setSelected(updated.find((record) => record.id === recordId) ?? null);
     } catch (cause) {
       setError(message(cause, 'Onboarding document could not be uploaded'));
     } finally {
@@ -347,7 +393,7 @@ function OnboardingPage() {
     <header className="welcome-row"><div><p className="eyebrow">New joiners</p><h1>Onboarding</h1>
       <p className="muted">Track setup tasks and employee documents in a private checklist.</p></div></header>
     {error && <p className="form-error" role="alert">{error}</p>}
-    {isHr && <form className="panel auth-form" onSubmit={(event) => void create(event)}>
+    {isHr && <form className="panel auth-form onboarding-create" onSubmit={(event) => void create(event)}>
       <h2>Create onboarding checklist</h2>
       <label>Employee<select name="userId" required defaultValue=""><option value="" disabled>Select an employee</option>
         {users.filter((person) => !records.some((record) => record.userId === person.id)).map((person) => <option key={person.id} value={person.id}>{person.displayName} · {person.employeeId}</option>)}
@@ -357,15 +403,29 @@ function OnboardingPage() {
       <button className="button button-primary" type="submit">Create checklist</button>
     </form>}
     {records.length === 0 ? <section className="panel"><p className="muted">No onboarding checklist is available.</p></section>
-      : records.map((record) => <section className="panel" key={record.id}>
-        <div className="panel-heading"><div><h2>{record.displayName}</h2><p>Start date {record.startDate} · {record.status.replace('_', ' ')}</p></div></div>
-        <ul className="capability-list">{record.items.map((item) => <li key={item.id}>
-          <label className="active-toggle"><input type="checkbox" checked={item.completed} onChange={(event) => void setCompleted(record, item.id, event.target.checked)} />{item.title}</label>
+      : records.map((record) => <article className="record-list-card" key={record.id}>
+        <div className="record-preview">
+          <strong>{record.displayName}</strong>
+          <span className="record-preview-meta">Start date {record.startDate} · {record.status.replace('_', ' ')} · {record.items.filter((item) => item.completed).length}/{record.items.length} tasks complete</span>
+        </div>
+        <button type="button" className="button button-secondary" onClick={() => setSelected(record)}>Advanced View</button>
+      </article>)}
+    <RecordDetailsDialog open={Boolean(selected)} title={selected?.displayName ?? 'Onboarding'}
+      eyebrow="Onboarding checklist" onClose={() => setSelected(null)}>
+      {selected && <>
+        <RecordDetails fields={[
+          ['Start date', selected.startDate], ['Status', selected.status.replace('_', ' ')],
+          ['Progress', `${selected.items.filter((item) => item.completed).length} of ${selected.items.length} tasks complete`],
+        ]} />
+        <h3>Checklist</h3>
+        <ul className="capability-list">{selected.items.map((item) => <li key={item.id}>
+          <label className="active-toggle"><input type="checkbox" checked={item.completed} onChange={(event) => void setCompleted(selected, item.id, event.target.checked)} />{item.title}</label>
         </li>)}</ul>
-        <label className="file-upload-button">{uploadingRecordId === record.id ? `Uploading ${uploadProgress ?? 0}%` : 'Upload onboarding document'}<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" disabled={Boolean(uploadingRecordId)} onChange={(event) => void upload(record.id, event.target.files?.[0])} /></label>
-        {uploadingRecordId === record.id && uploadProgress !== null && <UploadProgress label="Onboarding document" value={uploadProgress} />}
-        <HrFileList files={record.files} token={token} />
-      </section>)}
+        <label className="file-upload-button">{uploadingRecordId === selected.id ? `Uploading ${uploadProgress ?? 0}%` : 'Upload onboarding document'}<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" disabled={Boolean(uploadingRecordId)} onChange={(event) => void upload(selected.id, event.target.files?.[0])} /></label>
+        {uploadingRecordId === selected.id && uploadProgress !== null && <UploadProgress label="Onboarding document" value={uploadProgress} />}
+        <HrFileList files={selected.files} token={token} />
+      </>}
+    </RecordDetailsDialog>
   </div>;
 }
 

@@ -141,7 +141,9 @@ export function AttendancePage({ teamMode = false }: { teamMode?: boolean }) {
     return days;
   }, {});
   const visibleHistory = history.filter((item) => typeFilter === 'ALL' || item.type === typeFilter);
-  const visibleTeam = team.filter((member) => statusFilter === 'ALL' || member.status === statusFilter);
+  const visibleTeam = team.filter((member) =>
+    !(user?.role === 'HR' && member.role === 'ADMIN')
+    && (statusFilter === 'ALL' || member.status === statusFilter));
   const monthDays = Array.from({ length: Number(today.slice(8, 10)) }, (_, index) => {
     const date = `${today.slice(0, 8)}${String(index + 1).padStart(2, '0')}`;
     return { date, ...(historyByDate[date] ?? { regular: 0, overtime: 0 }) };

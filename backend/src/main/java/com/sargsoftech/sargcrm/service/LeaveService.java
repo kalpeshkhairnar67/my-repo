@@ -213,12 +213,16 @@ public class LeaveService {
 
     @Transactional(readOnly = true)
     public long pendingApprovalCount(UserPrincipal actor) {
-        if (!actor.role().equals(UserRole.ADMIN.name()) && !actor.role().equals(UserRole.HR.name())) return 0;
-        return requests.findAllByOrderByCreatedAtDesc().stream()
-                .filter(request -> request.getStatus() == LeaveStatus.PENDING)
-                .filter(request -> !request.getApplicant().getId().equals(actor.id()))
-                .filter(request -> canApprove(actor, request.getApplicant().getRole()))
-                .count();
+        List<UserRole> approvableRoles;
+        if (actor.role().equals(UserRole.ADMIN.name())) {
+            approvableRoles = List.of(UserRole.HR);
+        } else if (actor.role().equals(UserRole.HR.name())) {
+            approvableRoles = List.of(UserRole.EMPLOYEE, UserRole.TEAM_LEADER, UserRole.PROJECT_MANAGER);
+        } else {
+            return 0;
+        }
+        return requests.countByStatusAndApplicantRolesNotActor(
+                LeaveStatus.PENDING, approvableRoles, actor.id());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

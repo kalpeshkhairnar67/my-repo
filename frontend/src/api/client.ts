@@ -336,7 +336,7 @@ export const api = {
   dailyReports: (token: string, projectId?: string, signal?: AbortSignal) =>
     request<DailyReport[]>(`/daily-reports${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`, token, { signal }),
   createDailyReport: (token: string, payload: {
-    projectId: string; reportDate: string; workDone: string; hours: number; blockers: string; nextPlan: string;
+    projectId: string; userId?: string; reportDate: string; workDone: string; hours: number; blockers: string; nextPlan: string;
   }) => request<DailyReport>('/daily-reports', token, { method: 'POST', body: JSON.stringify(payload) }),
   projectFiles: (token: string, projectId: string, signal?: AbortSignal) =>
     request<ProjectFile[]>(`/projects/${encodeURIComponent(projectId)}/files`, token, { signal }),

@@ -259,19 +259,23 @@ public class ProjectService {
     @Transactional
     public ProjectResponses.DailyReport createReport(DailyReportRequest request, UserPrincipal actor) {
         requireProjectAccess(request.projectId(), actor);
-        if (!isProjectMember(request.projectId(), actor.id())) throw forbidden();
+        String reportUserId = request.userId() == null || request.userId().isBlank()
+                ? actor.id()
+                : request.userId();
+        if (!isProjectMember(request.projectId(), reportUserId)) throw forbidden();
+        if (!reportUserId.equals(actor.id()) && !canManageProject(request.projectId(), actor)) throw forbidden();
         if (exists("""
                 SELECT EXISTS (SELECT 1 FROM daily_reports
                 WHERE user_id = ? AND project_id = ? AND report_date = ?)
-                """, actor.id(), request.projectId(), request.reportDate())) {
+                """, reportUserId, request.projectId(), request.reportDate())) {
             throw new ApiException(HttpStatus.CONFLICT, "A daily report already exists for this project and date");
         }
         String id = UUID.randomUUID().toString();
         jdbc.update("""
                 INSERT INTO daily_reports
-                    (id, project_id, user_id, report_date, work_done, hours, blockers, next_plan)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, id, request.projectId(), actor.id(), request.reportDate(), request.workDone().trim(),
+                    (id, project_id, user_id, created_by_id, report_date, work_done, hours, blockers, next_plan)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, id, request.projectId(), reportUserId, actor.id(), request.reportDate(), request.workDone().trim(),
                 request.hours(), clean(request.blockers()), clean(request.nextPlan()));
         return reportRows("WHERE d.id = ?", id).getFirst();
     }
@@ -438,11 +442,14 @@ public class ProjectService {
     private List<ProjectResponses.DailyReport> reportRows(String clause, Object... args) {
         return jdbc.query("""
                 SELECT d.id, d.project_id, p.name AS project_name, d.user_id, u.display_name AS user_name,
+                       d.created_by_id, creator.display_name AS created_by_name,
                        d.report_date, d.work_done, d.hours, d.blockers, d.next_plan, d.created_at
-                FROM daily_reports d JOIN projects p ON p.id = d.project_id JOIN users u ON u.id = d.user_id
+                FROM daily_reports d JOIN projects p ON p.id = d.project_id
+                JOIN users u ON u.id = d.user_id JOIN users creator ON creator.id = d.created_by_id
                 """ + clause, (rs, row) -> new ProjectResponses.DailyReport(
                 rs.getString("id"), rs.getString("project_id"), rs.getString("project_name"),
-                rs.getString("user_id"), rs.getString("user_name"), rs.getDate("report_date").toLocalDate(),
+                rs.getString("user_id"), rs.getString("user_name"), rs.getString("created_by_id"),
+                rs.getString("created_by_name"), rs.getDate("report_date").toLocalDate(),
                 rs.getString("work_done"), rs.getBigDecimal("hours"), rs.getString("blockers"),
                 rs.getString("next_plan"), instant(rs.getTimestamp("created_at"))
         ), args);

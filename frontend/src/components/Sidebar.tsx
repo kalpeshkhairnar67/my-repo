@@ -1,4 +1,4 @@
-import { Bell, CalendarDays, ClipboardList, Clock, HandCoins, KeyRound, LayoutDashboard, ListChecks, MessageSquare, MessageSquareWarning, Radio, TrendingUp, UserPlus, UserRound, Users, UsersRound, Wallet, X } from 'lucide-react';
+import { Bell, CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Clock, HandCoins, KeyRound, LayoutDashboard, ListChecks, MessageSquare, MessageSquareWarning, Radio, TrendingUp, UserPlus, UserRound, Users, UsersRound, Wallet, X } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { NavLink } from 'react-router-dom';
 import type { Role } from '../types';
@@ -49,7 +49,7 @@ export function Sidebar({ role, collapsed, mobileOpen, onToggle, onClose }: Side
         <div className="sidebar-brand">
           <img className="brand-logo" src="/brand/sarg-logo.png" alt="Sarg Softech" />
           <button type="button" className="sidebar-toggle" onClick={onToggle} aria-label="Toggle sidebar">
-            {collapsed ? '»' : '«'}
+            {collapsed ? <ChevronRight size={30} strokeWidth={2.5} /> : <ChevronLeft size={30} strokeWidth={2.5} />}
           </button>
           <button type="button" className="sidebar-close" onClick={onClose} aria-label="Close menu">
             <X size={17} />

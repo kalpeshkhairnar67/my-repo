@@ -26,6 +26,42 @@
   max-width: 100%;
 }
 
+.profile-file-picker {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  min-width: min(100%, 280px);
+  padding: 11px 13px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.profile-file-picker span {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.profile-file-picker strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-file-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .profile-file-list {
   display: grid;
   gap: 8px;

@@ -162,12 +162,26 @@ class ProjectIntegrationTest {
                 projectId, LocalDate.parse("2026-01-02"), "Implemented the first endpoint",
                 new BigDecimal("7.50"), "Waiting for review", "Add integration tests"
         ), employeePrincipal);
+        var managerReport = projects.createReport(new DailyReportRequest(
+                projectId, employee.getId(), LocalDate.parse("2026-01-03"), "Employee report entered by manager",
+                new BigDecimal("6.00"), "", ""
+        ), managerPrincipal);
+        assertThat(managerReport.userId()).isEqualTo(employee.getId());
+        assertThat(managerReport.createdById()).isEqualTo(manager.getId());
+        assertThatThrownBy(() -> projects.createReport(new DailyReportRequest(
+                projectId, outsider.getId(), LocalDate.parse("2026-01-04"), "Out of project",
+                new BigDecimal("1.00"), "", ""
+        ), managerPrincipal)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> projects.createReport(new DailyReportRequest(
+                projectId, manager.getId(), LocalDate.parse("2026-01-05"), "Employee cannot submit for another member",
+                new BigDecimal("1.00"), "", ""
+        ), employeePrincipal)).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> projects.createReport(new DailyReportRequest(
                 projectId, LocalDate.parse("2026-01-02"), "Duplicate report",
                 new BigDecimal("1.00"), "", ""
         ), employeePrincipal)).isInstanceOf(ApiException.class).hasMessageContaining("already exists");
-        assertThat(projects.reports(projectId, employeePrincipal)).hasSize(1);
-        assertThat(projects.reports(projectId, managerPrincipal)).hasSize(1);
+        assertThat(projects.reports(projectId, employeePrincipal)).hasSize(2);
+        assertThat(projects.reports(projectId, managerPrincipal)).hasSize(2);
         assertThatThrownBy(() -> projects.reports(projectId, outsiderPrincipal))
                 .isInstanceOf(ApiException.class);
 
