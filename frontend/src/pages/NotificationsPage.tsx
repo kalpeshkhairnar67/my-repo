@@ -76,6 +76,11 @@ export function NotificationsPage() {
           <article key={item.id} className={`notification-item${item.readAt ? '' : ' notification-unread'}`} onClick={() => void markRead(item)}>
             <div>
               <strong>{item.title}</strong>
+              {(item.senderName || item.contextLabel) && <small className="notification-attribution">
+                {item.senderName && <>From {item.senderName}</>}
+                {item.senderName && item.contextLabel && ' · '}
+                {item.contextLabel}
+              </small>}
               <p>{item.body}</p>
               <small>{new Date(item.createdAt).toLocaleString()}</small>
             </div>

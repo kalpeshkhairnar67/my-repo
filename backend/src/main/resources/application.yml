@@ -31,6 +31,10 @@ management:
         enabled: true
 server:
   port: ${SERVER_PORT:8080}
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: ${TRUSTED_PROXY_REGEX:^$}
 app:
   upload-dir: ${UPLOAD_DIR:./uploads}
   jwt:
@@ -42,4 +46,5 @@ app:
     refresh-token-days: ${REFRESH_TOKEN_DAYS:30}
     refresh-cookie-secure: ${REFRESH_COOKIE_SECURE:true}
     login-attempt-limit: ${LOGIN_ATTEMPT_LIMIT:10}
+    login-ip-attempt-limit: ${LOGIN_IP_ATTEMPT_LIMIT:100}
     login-window-minutes: ${LOGIN_WINDOW_MINUTES:15}

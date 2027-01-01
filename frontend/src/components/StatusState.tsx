@@ -43,3 +43,12 @@ export function EmptyState({ title, message }: { title: string; message: string 
     </div>
   );
 }
+
+export function UploadProgress({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="upload-progress" role="status" aria-label={`${label}: ${value}%`}>
+      <div className="upload-progress-label"><span>{label}</span><strong>{value}%</strong></div>
+      <progress max={100} value={value} aria-label={label} />
+    </div>
+  );
+}

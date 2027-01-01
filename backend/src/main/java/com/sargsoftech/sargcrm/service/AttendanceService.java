@@ -476,9 +476,6 @@ public class AttendanceService {
     }
 
     private long countedDuration(AttendanceSession session, Instant now, AttendancePolicy policy) {
-        if (isAwaitingReview(session, now, policy)) {
-            return 0;
-        }
         Instant end = session.getCheckedOutAt() == null ? now : session.getCheckedOutAt();
         if (session.getSessionType() == AttendanceType.REGULAR) {
             ZoneId zone = ZoneId.of(policy.getTimezone());

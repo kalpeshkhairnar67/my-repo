@@ -314,12 +314,6 @@ input[type="datetime-local"] {
   background: #523b31;
 }
 
-.emoji-options button:focus-visible,
-.emoji-toggle:focus-visible,
-.message-compose input:focus-visible {
-  outline: 2px solid #d6a17d;
-  outline-offset: 2px;
-}
 
 .status-state-loading {
   display: flex;
@@ -373,8 +367,8 @@ input[type="datetime-local"] {
   }
 
   .floating-message {
-    right: 14px !important;
-    bottom: calc(14px + env(safe-area-inset-bottom)) !important;
+    --floating-default-right: 14px;
+    --floating-default-bottom: 14px;
   }
 
   .message-thread.panel {

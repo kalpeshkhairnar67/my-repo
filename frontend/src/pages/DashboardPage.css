@@ -1,8 +1,29 @@
 .attendance-work-mode {
   display: flex;
   align-items: stretch;
+  justify-content: center;
   gap: 10px;
   margin: 8px 0 14px;
+}
+
+.attendance-live > .button {
+  display: flex;
+  width: fit-content;
+  margin-inline: auto;
+}
+
+.team-status-scroll {
+  max-height: 420px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.team-status-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fff;
 }
 
 .work-mode-card {
@@ -34,9 +55,4 @@
   border-color: #b89a7e;
   background: linear-gradient(120deg, #865b3c, #60412e);
   box-shadow: 0 5px 14px rgba(25, 14, 8, .2);
-}
-
-.work-mode-card:focus-visible {
-  outline: 3px solid #fff;
-  outline-offset: 2px;
 }

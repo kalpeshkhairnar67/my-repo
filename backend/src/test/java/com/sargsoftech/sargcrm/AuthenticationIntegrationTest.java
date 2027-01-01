@@ -9,6 +9,9 @@ import com.sargsoftech.sargcrm.dto.UserCreateRequest;
 import com.sargsoftech.sargcrm.dto.UserResponse;
 import com.sargsoftech.sargcrm.dto.UserUpdateRequest;
 import com.sargsoftech.sargcrm.entity.UserRole;
+import com.sargsoftech.sargcrm.exception.ApiException;
+import com.sargsoftech.sargcrm.service.AuthService;
+import com.sargsoftech.sargcrm.service.LoginAttemptService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,7 +26,11 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.time.Duration;
+import java.time.Instant;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AuthenticationIntegrationTest {
@@ -34,6 +41,12 @@ class AuthenticationIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private AuthService authService;
+
+    @Autowired
+    private LoginAttemptService loginAttemptService;
+
     @Value("${app.setup-token}")
     private String setupToken;
 
@@ -43,8 +56,12 @@ class AuthenticationIntegrationTest {
         jdbcTemplate.update("DELETE FROM login_events");
         jdbcTemplate.update("DELETE FROM refresh_tokens");
         jdbcTemplate.update("DELETE FROM password_reset_tokens");
+        jdbcTemplate.update("DELETE FROM attendance_corrections");
+        jdbcTemplate.update("DELETE FROM attendance_sessions");
+        jdbcTemplate.update("DELETE FROM office_calendar_days");
         jdbcTemplate.update("DELETE FROM employee_profiles");
         jdbcTemplate.update("DELETE FROM conversation_members");
+        jdbcTemplate.update("DELETE FROM notifications");
         jdbcTemplate.update("DELETE FROM users");
         jdbcTemplate.update("UPDATE setup_state SET initialized = FALSE WHERE id = 1");
     }
@@ -295,6 +312,75 @@ class AuthenticationIntegrationTest {
     }
 
     @Test
+    void loginIgnoresForwardedAddressFromUntrustedPeer() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Forwarded-For", "203.0.113.77");
+        ResponseEntity<String> failed = restTemplate.exchange(
+                "/api/auth/login",
+                HttpMethod.POST,
+                new HttpEntity<>(new LoginRequest("spoofed.ip.user", "wrong-password"), headers),
+                String.class
+        );
+
+        assertThat(failed.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        String recordedAddress = jdbcTemplate.queryForObject(
+                "SELECT source_ip FROM login_events",
+                String.class
+        );
+        assertThat(recordedAddress).isNotEqualTo("203.0.113.77");
+    }
+
+    @Test
+    void loginThrottleIsScopedToBothAccountAndClientAddress() {
+        LoginRequest failedLogin = new LoginRequest("multi.ip.user", "wrong-password");
+        for (int attempt = 0; attempt < 10; attempt++) {
+            assertThatThrownBy(() -> authService.login(failedLogin, "203.0.113.10"))
+                    .isInstanceOfSatisfying(ApiException.class, exception ->
+                            assertThat(exception.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
+        }
+        assertThatThrownBy(() -> authService.login(failedLogin, "203.0.113.10"))
+                .isInstanceOfSatisfying(ApiException.class, exception ->
+                        assertThat(exception.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+        assertThatThrownBy(() -> authService.login(failedLogin, "203.0.113.11"))
+                .isInstanceOfSatisfying(ApiException.class, exception ->
+                        assertThat(exception.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
+        assertThatThrownBy(() -> authService.login(
+                new LoginRequest("different.user", "wrong-password"), "203.0.113.10"))
+                .isInstanceOfSatisfying(ApiException.class, exception ->
+                        assertThat(exception.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
+
+        for (int attempt = 0; attempt < 100; attempt++) {
+            loginAttemptService.record("spray-" + attempt, "203.0.113.12", null, false);
+        }
+        Instant windowStart = Instant.now().minus(Duration.ofMinutes(15));
+        assertThat(loginAttemptService.isThrottled(
+                "new-account", "203.0.113.12", windowStart, 10, 100)).isTrue();
+        assertThat(loginAttemptService.isThrottled(
+                "new-account", "203.0.113.13", windowStart, 10, 100)).isFalse();
+    }
+
+    @Test
+    void dashboardAcceptsHistoricalDateAndRejectsFutureDate() {
+        AuthResponse admin = setupAdmin();
+        ResponseEntity<String> historical = restTemplate.exchange(
+                "/api/dashboard?date=2025-01-05",
+                HttpMethod.GET,
+                authenticated(admin.accessToken()),
+                String.class
+        );
+        assertThat(historical.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(historical.getBody()).contains("\"date\":\"2025-01-05\"");
+
+        ResponseEntity<String> future = restTemplate.exchange(
+                "/api/dashboard?date=2999-01-01",
+                HttpMethod.GET,
+                authenticated(admin.accessToken()),
+                String.class
+        );
+        assertThat(future.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
     void everyDefinedRoleCanSignInAndOnlyPeopleRolesCanBrowseUsers() {
         AuthResponse admin = setupAdmin();
         for (UserRole role : new UserRole[] {
@@ -322,6 +408,16 @@ class AuthenticationIntegrationTest {
             assertThat(usersResponse.getStatusCode()).isEqualTo(
                     role == UserRole.HR ? HttpStatus.OK : HttpStatus.FORBIDDEN
             );
+            ResponseEntity<String> dashboard = restTemplate.exchange(
+                    "/api/dashboard",
+                    HttpMethod.GET,
+                    authenticated(session.accessToken()),
+                    String.class
+            );
+            assertThat(dashboard.getStatusCode()).isEqualTo(HttpStatus.OK);
+            if (role != UserRole.HR) {
+                assertThat(dashboard.getBody()).contains("\"team\":[]", "\"total\":0");
+            }
         }
     }
 

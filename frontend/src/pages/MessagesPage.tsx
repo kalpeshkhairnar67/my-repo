@@ -3,7 +3,7 @@ import { Paperclip, Send } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, webSocketUrl } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { StatusState } from '../components/StatusState';
+import { StatusState, UploadProgress } from '../components/StatusState';
 import type { ChatMessage, ConversationSummary, DirectoryUser } from '../types';
 
 function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
@@ -22,8 +22,10 @@ export function MessagesPage() {
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [sendError, setSendError] = useState('');
   const [userSearch, setUserSearch] = useState('');
+  const [conversationSearch, setConversationSearch] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachment, setAttachment] = useState<File | null>(null);
   const attachmentInput = useRef<HTMLInputElement>(null);
@@ -52,6 +54,18 @@ export function MessagesPage() {
     return directory.filter((person) =>
       `${person.displayName} ${person.role.replace(/_/g, ' ')}`.toLowerCase().includes(query));
   }, [directory, userSearch]);
+  const visibleConversations = useMemo(() => {
+    const general = conversations.find((conversation) => conversation.kind === 'GENERAL');
+    const privateConversations = conversations
+      .filter((conversation) => conversation.kind === 'PRIVATE')
+      .sort((first, second) => (second.lastMessageAt ?? '').localeCompare(first.lastMessageAt ?? ''));
+    const query = conversationSearch.trim().toLowerCase();
+    const visiblePrivate = query
+      ? privateConversations.filter((conversation) =>
+        `${conversation.otherUserName ?? ''} ${conversation.lastMessage ?? ''}`.toLowerCase().includes(query))
+      : privateConversations.slice(0, 4);
+    return [...(general ? [general] : []), ...visiblePrivate];
+  }, [conversationSearch, conversations]);
 
   const loadConversations = useCallback(async () => {
     if (!token) return;
@@ -205,7 +219,13 @@ export function MessagesPage() {
     setSending(true);
     setSendError('');
     try {
-      const sent = await api.sendMessage(token, selectedId, body, attachment ?? undefined);
+      const sent = await api.sendMessage(
+        token,
+        selectedId,
+        body,
+        attachment ?? undefined,
+        attachment ? setUploadProgress : undefined,
+      );
       atBottomRef.current = true;
       setMessages((items) => mergeMessages(items, [sent]));
       setBody('');
@@ -217,6 +237,7 @@ export function MessagesPage() {
       setSendError(cause instanceof Error ? cause.message : 'Message could not be sent');
     } finally {
       setSending(false);
+      setUploadProgress(null);
     }
   }
 
@@ -250,6 +271,11 @@ export function MessagesPage() {
       {error && <p className="form-error" role="alert">{error}</p>}
       <section className="messages-layout">
         <aside className="messages-list panel" aria-label="Conversations">
+          <label className="message-search">Search conversations
+            <input type="search" value={conversationSearch}
+              onChange={(event) => setConversationSearch(event.target.value)}
+              placeholder="Find a chat by name" aria-label="Search conversations" />
+          </label>
           <label className="message-search">Search people
             <input value={userSearch} onChange={(event) => setUserSearch(event.target.value)}
               placeholder="Name or role" aria-label="Search people" />
@@ -262,7 +288,7 @@ export function MessagesPage() {
             ))}
           </div>}
           <h2>Conversations</h2>
-          {conversations.map((conversation) => (
+          {visibleConversations.map((conversation) => (
             <button
               type="button"
               key={conversation.id}
@@ -275,6 +301,8 @@ export function MessagesPage() {
               {conversation.unreadCount > 0 && <b>{conversation.unreadCount}</b>}
             </button>
           ))}
+          {conversationSearch.trim() && visibleConversations.length === (conversations.some((conversation) => conversation.kind === 'GENERAL') ? 1 : 0)
+            && <p className="muted">No other conversations match your search.</p>}
         </aside>
         <section className="message-thread panel">
           <h2>{selected?.kind === 'GENERAL' ? selected.name : selected?.otherUserName ?? 'Select a conversation'}</h2>
@@ -342,6 +370,7 @@ export function MessagesPage() {
               <Send size={15} /> {sending ? 'Sending…' : sendError ? 'Retry send' : 'Send'}
             </button>
           </form>
+          {uploadProgress !== null && <UploadProgress label="Message attachment" value={uploadProgress} />}
           {sendError && <p className="message-send-error" role="alert">{sendError}. Your draft is still here; submit to retry.</p>}
           {attachment && <small className="muted">Attached: {attachment.name}</small>}
         </section>

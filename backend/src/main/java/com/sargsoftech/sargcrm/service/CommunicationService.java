@@ -240,10 +240,15 @@ public class CommunicationService {
                 WHERE conversation_id = ? AND user_id <> ?
                 """, messageId, conversationId, actor.id());
         jdbc.update("""
-                INSERT INTO notifications (id, user_id, notification_type, title, body, link)
-                SELECT UUID(), user_id, 'MESSAGE', 'New message', ?, '/messages'
-                FROM conversation_members WHERE conversation_id = ? AND user_id <> ?
-                """, cleanBody, conversationId, actor.id());
+                INSERT INTO notifications
+                    (id, user_id, notification_type, title, body, link, sender_name, context_label)
+                SELECT UUID(), cm.user_id, 'MESSAGE', 'New message', ?, '/messages', sender.display_name,
+                       IF(c.kind = 'GENERAL', 'General Chat', 'Private Chat')
+                FROM conversation_members cm
+                JOIN conversations c ON c.id = cm.conversation_id
+                JOIN users sender ON sender.id = ?
+                WHERE cm.conversation_id = ? AND cm.user_id <> ?
+                """, cleanBody, actor.id(), conversationId, actor.id());
         CommunicationResponses.Message message = jdbc.queryForObject("""
                 SELECT m.id, m.conversation_id, m.sender_id, u.display_name, u.role AS sender_role,
                        m.body, m.sent_at,
@@ -320,12 +325,14 @@ public class CommunicationService {
     @Transactional(readOnly = true)
     public List<CommunicationResponses.Notification> notifications(UserPrincipal actor) {
         return jdbc.query("""
-                SELECT id, notification_type, title, body, link, created_at, read_at
-                FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 200
+                SELECT n.id, n.notification_type, n.title, n.body, n.sender_name,
+                       n.context_label, n.link, n.created_at, n.read_at
+                FROM notifications n
+                WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT 200
                 """, (rs, row) -> new CommunicationResponses.Notification(
                 rs.getString("id"), rs.getString("notification_type"), rs.getString("title"),
-                rs.getString("body"), rs.getString("link"), instant(rs.getTimestamp("created_at")),
-                instant(rs.getTimestamp("read_at"))
+                rs.getString("body"), rs.getString("sender_name"), rs.getString("context_label"),
+                rs.getString("link"), instant(rs.getTimestamp("created_at")), instant(rs.getTimestamp("read_at"))
         ), actor.id());
     }
 

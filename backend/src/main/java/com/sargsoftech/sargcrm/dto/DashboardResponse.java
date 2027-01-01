@@ -1,5 +1,6 @@
 package com.sargsoftech.sargcrm.dto;
 
+import java.time.LocalDate;
 import java.util.List;
 
 public record DashboardResponse(
@@ -7,6 +8,8 @@ public record DashboardResponse(
         AttendanceSummaryResponse attendance,
         WorkforceSummaryResponse workforce,
         List<FeedItemResponse> feed,
-        List<AttendanceTeamMemberResponse> team
+        List<AttendanceTeamMemberResponse> team,
+        LocalDate date,
+        LocalDate today
 ) {
 }

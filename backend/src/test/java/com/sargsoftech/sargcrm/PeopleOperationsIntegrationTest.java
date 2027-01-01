@@ -141,6 +141,22 @@ class PeopleOperationsIntegrationTest {
     }
 
     @Test
+    void adminCanReviewAndResolveEmployeeComplaints() {
+        var complaint = people.submitComplaint(new ComplaintRequest(
+                "Workplace", "Admin review", "Please review this concern", "MEDIUM", false
+        ), employeePrincipal);
+
+        assertThat(people.complaints(adminPrincipal))
+                .extracting("id")
+                .contains(complaint.id());
+
+        var resolved = people.decideComplaint(complaint.id(),
+                new ComplaintDecisionRequest("RESOLVED", "Reviewed by Admin"), adminPrincipal);
+        assertThat(resolved.status()).isEqualTo("RESOLVED");
+        assertThat(resolved.resolution()).isEqualTo("Reviewed by Admin");
+    }
+
+    @Test
     void performanceReviewsAreLimitedToSelfOrManagedProjectScope() {
         var task = projects.createTask(new TaskCreateRequest(projectId, employee.getId(),
                 "Scoped task", "MEDIUM", LocalDate.parse("2026-02-01"), ""), managerPrincipal);

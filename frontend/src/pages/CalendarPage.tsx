@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { StatusState } from '../components/StatusState';
@@ -19,28 +19,45 @@ export function CalendarPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const hasLoaded = useRef(false);
+  const policyLoaded = useRef(false);
+  const loadSequence = useRef(0);
   const canEditPolicy = user?.role === 'ADMIN';
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     if (!token) return;
-    setLoading(true);
+    const sequence = ++loadSequence.current;
+    if (!hasLoaded.current) setLoading(true);
     setError('');
     try {
       const [calendarDays, attendancePolicy] = await Promise.all([
-        api.calendarMonth(token, month),
-        api.attendancePolicy(token),
+        api.calendarMonth(token, month, signal),
+        policyLoaded.current ? Promise.resolve(null) : api.attendancePolicy(token, signal),
       ]);
+      if (signal?.aborted || sequence !== loadSequence.current) return;
       setDays(calendarDays);
-      setPolicy(attendancePolicy);
+      if (attendancePolicy) {
+        setPolicy(attendancePolicy);
+        policyLoaded.current = true;
+      }
     } catch (cause) {
+      if (signal?.aborted || sequence !== loadSequence.current) return;
       setError(cause instanceof Error ? cause.message : 'Calendar could not be loaded');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted && sequence === loadSequence.current) {
+        hasLoaded.current = true;
+        setLoading(false);
+      }
     }
   }, [month, token]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => {
+      controller.abort();
+      loadSequence.current += 1;
+    };
   }, [load]);
 
   async function saveDay(event: FormEvent<HTMLFormElement>) {
@@ -49,9 +66,12 @@ export function CalendarPage() {
     setSaving(true);
     setError('');
     try {
-      await api.setCalendarDay(token, dayDate, dayType, label);
+      const updated = await api.setCalendarDay(token, dayDate, dayType, label);
+      setDays((current) => [
+        ...current.filter((day) => day.date !== updated.date),
+        ...(updated.date.startsWith(`${month}-`) ? [updated] : []),
+      ].sort((first, second) => first.date.localeCompare(second.date)));
       setLabel('');
-      await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Calendar change could not be saved');
     } finally {
@@ -64,7 +84,7 @@ export function CalendarPage() {
     setError('');
     try {
       await api.removeCalendarDay(token, date);
-      await load();
+      setDays((current) => current.filter((day) => day.date !== date));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Calendar override could not be removed');
     }
@@ -98,7 +118,7 @@ export function CalendarPage() {
     <div className="page-stack">
       <div className="welcome-row">
         <div><p className="eyebrow">Working days & holidays</p><h1>Office calendar</h1>
-          <p className="muted">Saturdays and Sundays are off by default. Mark working Saturdays explicitly.</p></div>
+          <p className="muted">Monday through Saturday are working days. Sunday is the weekly holiday. Public holidays must be entered from the official Maharashtra calendar.</p></div>
         <label className="search-label">Month<input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label>
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -121,11 +141,11 @@ export function CalendarPage() {
       </section>
       {policy && <section className="panel">
         <h2>Attendance policy</h2>
-        <p className="muted">Timezone: {policy.timezone}. Regular attendance is automatically closed at work end.</p>
+        <p className="muted">Timezone: {policy.timezone}. Regular hours are fixed at 09:30–18:30, auto-checkout is at 18:30, and the weekly target is 54 hours.</p>
         <form className="policy-form" onSubmit={(event) => void savePolicy(event)}>
-          <label>Work starts<input type="time" required disabled={!canEditPolicy} value={policy.workStart.slice(0, 5)} onChange={(event) => setPolicy({ ...policy, workStart: event.target.value })} /></label>
-          <label>Work ends<input type="time" required disabled={!canEditPolicy} value={policy.workEnd.slice(0, 5)} onChange={(event) => setPolicy({ ...policy, workEnd: event.target.value })} /></label>
-          <label>Weekly target (hours)<input type="number" min={1} required disabled={!canEditPolicy} value={policy.weeklyTargetHours} onChange={(event) => setPolicy({ ...policy, weeklyTargetHours: Number(event.target.value) })} /></label>
+          <label>Work starts<input type="time" value={policy.workStart.slice(0, 5)} readOnly /></label>
+          <label>Work ends<input type="time" value={policy.workEnd.slice(0, 5)} readOnly /></label>
+          <label>Weekly target (hours)<input type="number" value={policy.weeklyTargetHours} readOnly /></label>
           <label>Late threshold (minutes)<input type="number" min={0} required disabled={!canEditPolicy} value={policy.lateThresholdMinutes} onChange={(event) => setPolicy({ ...policy, lateThresholdMinutes: Number(event.target.value) })} /></label>
           <label>Overtime review window (hours)<input type="number" min={1} required disabled={!canEditPolicy} value={policy.overtimeReviewHours} onChange={(event) => setPolicy({ ...policy, overtimeReviewHours: Number(event.target.value) })} /></label>
           {canEditPolicy && <button type="submit" className="button button-primary" disabled={saving}>{saving ? 'Saving…' : 'Save policy'}</button>}

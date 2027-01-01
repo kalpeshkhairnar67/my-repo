@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { StatusState } from '../components/StatusState';
+import { StatusState, UploadProgress } from '../components/StatusState';
 import type { LeaveBalance, LeavePolicy, LeaveRequestRecord, LeaveType } from '../types';
 
 function currentLeaveYear(): number {
@@ -24,6 +24,7 @@ export function LeavePage() {
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [busyRequestId, setBusyRequestId] = useState('');
   const [error, setError] = useState('');
   const applicationForm = useRef<HTMLFormElement>(null);
@@ -71,7 +72,12 @@ export function LeavePage() {
     setSaving(true);
     setError('');
     try {
-      const created = await api.applyForLeave(token, { leaveType, startDate, endDate, reason }, certificate);
+      const created = await api.applyForLeave(
+        token,
+        { leaveType, startDate, endDate, reason },
+        certificate,
+        certificate ? setUploadProgress : undefined,
+      );
       setRequests((current) => [created, ...current.filter((item) => item.id !== created.id)]);
       setStartDate('');
       setEndDate('');
@@ -89,6 +95,7 @@ export function LeavePage() {
       setError(cause instanceof Error ? cause.message : 'Leave request could not be submitted');
     } finally {
       setSaving(false);
+      setUploadProgress(null);
     }
   }
 
@@ -200,6 +207,7 @@ export function LeavePage() {
           <label className="leave-reason">Reason<textarea required maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
           {leaveType === 'SICK' && <label>Medical certificate (PDF, PNG or JPEG; max 5 MB)<input type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={(event) => setCertificate(event.target.files?.[0])} /></label>}
           <button type="submit" className="button button-primary" disabled={saving}>{saving ? 'Submitting…' : 'Submit request'}</button>
+          {uploadProgress !== null && <UploadProgress label="Medical certificate" value={uploadProgress} />}
         </form>
         {policy && <p className="muted">A certificate is required for sick leave exceeding {policy.sickCertificateAfterDays} working days.</p>}
       </section>

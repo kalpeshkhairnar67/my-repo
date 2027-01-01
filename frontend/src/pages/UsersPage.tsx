@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -42,24 +42,37 @@ export function UsersPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [temporaryPassword, setTemporaryPassword] = useState('');
+  const hasLoaded = useRef(false);
+  const loadSequence = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     if (!token) return;
-    setLoading(true);
+    const sequence = ++loadSequence.current;
+    if (!hasLoaded.current) setLoading(true);
     setError('');
     try {
-      const records = await api.users(token, search);
+      const records = await api.users(token, search, signal);
+      if (signal?.aborted || sequence !== loadSequence.current) return;
       setUsers(records);
       setEdits(Object.fromEntries(records.map((record) => [record.id, editableUser(record)])));
     } catch (cause) {
+      if (signal?.aborted || sequence !== loadSequence.current) return;
       setError(cause instanceof Error ? cause.message : 'Unable to load users');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted && sequence === loadSequence.current) {
+        hasLoaded.current = true;
+        setLoading(false);
+      }
     }
   }, [search, token]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => {
+      controller.abort();
+      loadSequence.current += 1;
+    };
   }, [load]);
 
   const updateForm = <Key extends keyof UserCreatePayload>(key: Key, value: UserCreatePayload[Key]) => {

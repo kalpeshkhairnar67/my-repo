@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { StatusState } from '../components/StatusState';
+import { StatusState, UploadProgress } from '../components/StatusState';
 import type { EmployeeProfile, HrFile, UserProfile } from '../types';
 import './AccountPage.css';
 
@@ -70,11 +70,14 @@ function Profile({ user, token, targetUserId }: {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const loadSequence = useRef(0);
   const isOwnProfile = targetUserId === user.id;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
+    const sequence = ++loadSequence.current;
     if (!token) {
       setError('Your session has expired. Sign in again to view this profile.');
       setLoading(false);
@@ -84,20 +87,27 @@ function Profile({ user, token, targetUserId }: {
     setError('');
     try {
       const [record, documents] = await Promise.all([
-        api.employeeProfile(token, targetUserId),
-        api.employeeProfileFiles(token, targetUserId),
+        api.employeeProfile(token, targetUserId, signal),
+        api.employeeProfileFiles(token, targetUserId, signal),
       ]);
+      if (signal?.aborted || sequence !== loadSequence.current) return;
       setProfile(record);
       setFiles(documents);
     } catch (cause) {
+      if (signal?.aborted || sequence !== loadSequence.current) return;
       setError(cause instanceof Error ? cause.message : 'Unable to load employee profile');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted && sequence === loadSequence.current) setLoading(false);
     }
   }, [targetUserId, token]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => {
+      controller.abort();
+      loadSequence.current += 1;
+    };
   }, [load]);
 
   const canManageProfile = user.role === 'ADMIN' || (user.role === 'HR' && profile?.role === 'EMPLOYEE');
@@ -141,10 +151,11 @@ function Profile({ user, token, targetUserId }: {
       return;
     }
     setUploading(true);
+    setUploadProgress(0);
     setError('');
     setNotice('');
     try {
-      const uploaded = await api.uploadEmployeeProfileFile(token, targetUserId, selectedFile);
+      const uploaded = await api.uploadEmployeeProfileFile(token, targetUserId, selectedFile, setUploadProgress);
       setFiles((current) => [uploaded, ...current]);
       setSelectedFile(null);
       setFileInputKey((current) => current + 1);
@@ -153,6 +164,7 @@ function Profile({ user, token, targetUserId }: {
       setError(cause instanceof Error ? cause.message : 'Unable to upload document');
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   }
 
@@ -216,8 +228,9 @@ function Profile({ user, token, targetUserId }: {
             onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)}
           />
           <button type="button" className="button button-secondary" disabled={!selectedFile || uploading} onClick={() => void uploadFile()}>
-            {uploading ? 'Uploading…' : 'Upload document'}
+            {uploading ? `Uploading ${uploadProgress ?? 0}%` : 'Upload document'}
           </button>
+          {uploadProgress !== null && <UploadProgress label="Document upload" value={uploadProgress} />}
         </div>}
         {files.length === 0 ? <p className="muted">No documents have been uploaded.</p> : (
           <ul className="profile-file-list">

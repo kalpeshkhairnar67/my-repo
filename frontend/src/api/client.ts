@@ -2,6 +2,7 @@ import type { AttendanceHistory, AttendancePolicy, AttendanceReview, AttendanceS
 import { retryUnauthorized } from './retry';
 
 export type ApiError = Error & { status?: number };
+export type UploadProgressHandler = (progress: number) => void;
 
 const apiBaseUrl = ((import.meta.env.VITE_API_URL as string | undefined) ?? '/api').replace(/\/$/, '');
 const webSocketEndpoint = new URL(apiBaseUrl, window.location.origin);
@@ -18,6 +19,76 @@ async function request<T>(path: string, token?: string, init: RequestInit = {}):
     () => window.dispatchEvent(new Event('sargcrm:session-expired')),
   );
   return parseResponse<T>(authenticatedResponse);
+}
+
+async function requestWithUploadProgress<T>(
+  path: string,
+  token: string | undefined,
+  body: FormData,
+  onProgress: UploadProgressHandler,
+): Promise<T> {
+  const response = await sendWithUploadProgress(path, token, body, onProgress);
+  const authenticatedResponse = await retryUnauthorized(
+    response,
+    Boolean(token),
+    (refreshedToken) => sendWithUploadProgress(path, refreshedToken, body, onProgress),
+    refreshSession,
+    () => window.dispatchEvent(new Event('sargcrm:session-expired')),
+  );
+  return parseResponse<T>(authenticatedResponse);
+}
+
+function sendWithUploadProgress(
+  path: string,
+  token: string | undefined,
+  body: FormData,
+  onProgress: UploadProgressHandler,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${apiBaseUrl}${path}`);
+    xhr.withCredentials = true;
+    xhr.timeout = 30_000;
+    xhr.setRequestHeader('Accept', 'application/json');
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    });
+    xhr.addEventListener('load', () => {
+      if (xhr.status === 0) {
+        const error = new Error('Cannot connect to server') as ApiError;
+        error.status = 0;
+        reject(error);
+        return;
+      }
+      const headers = new Headers();
+      xhr.getAllResponseHeaders().trim().split(/[\r\n]+/).filter(Boolean).forEach((line) => {
+        const separator = line.indexOf(':');
+        if (separator > 0) headers.append(line.slice(0, separator), line.slice(separator + 1).trim());
+      });
+      onProgress(100);
+      resolve(new Response([204, 205, 304].includes(xhr.status) ? null : xhr.responseText, {
+        status: xhr.status,
+        statusText: xhr.statusText,
+        headers,
+      }));
+    });
+    xhr.addEventListener('error', () => {
+      const error = new Error('Cannot connect to server') as ApiError;
+      error.status = 0;
+      reject(error);
+    });
+    xhr.addEventListener('timeout', () => {
+      const error = new Error('The request timed out. Please try again.') as ApiError;
+      error.status = 0;
+      reject(error);
+    });
+    xhr.addEventListener('abort', () => reject(new DOMException('The request was aborted.', 'AbortError')));
+    onProgress(0);
+    xhr.send(body);
+  });
 }
 
 async function send(path: string, token: string | undefined, init: RequestInit): Promise<Response> {
@@ -89,26 +160,27 @@ export const api = {
     request<AuthResponse>('/setup', undefined, { method: 'POST', body: JSON.stringify(payload) }),
   me: (token: string) => request<{ user: UserProfile }>('/auth/me', token),
   refresh: () => request<AuthResponse>('/auth/refresh', undefined, { method: 'POST' }),
-  dashboard: (token: string, signal?: AbortSignal) => request<DashboardData>('/dashboard', token, { signal }),
+  dashboard: (token: string, date?: string, signal?: AbortSignal) =>
+    request<DashboardData>(`/dashboard${date ? `?date=${encodeURIComponent(date)}` : ''}`, token, { signal }),
   logout: (token: string) => request<void>('/auth/logout', token, { method: 'POST' }),
   changePassword: (token: string, currentPassword: string, newPassword: string) =>
     request<void>('/auth/password', token, { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }),
-  users: (token: string, search = '') =>
-    request<UserProfile[]>(`/users${search ? `?search=${encodeURIComponent(search)}` : ''}`, token),
+  users: (token: string, search = '', signal?: AbortSignal) =>
+    request<UserProfile[]>(`/users${search ? `?search=${encodeURIComponent(search)}` : ''}`, token, { signal }),
   createUser: (token: string, payload: UserCreatePayload) =>
     request<UserProfile>('/users', token, { method: 'POST', body: JSON.stringify(payload) }),
   updateUser: (token: string, userId: string, payload: UserUpdatePayload) =>
     request<UserProfile>(`/users/${encodeURIComponent(userId)}`, token, { method: 'PUT', body: JSON.stringify(payload) }),
-  employeeProfile: (token: string, userId: string) =>
-    request<EmployeeProfile>(`/profiles/${encodeURIComponent(userId)}`, token),
+  employeeProfile: (token: string, userId: string, signal?: AbortSignal) =>
+    request<EmployeeProfile>(`/profiles/${encodeURIComponent(userId)}`, token, { signal }),
   updateEmployeeProfileContact: (token: string, userId: string, payload: EmployeeProfileContactPayload) =>
     request<EmployeeProfile>(`/profiles/${encodeURIComponent(userId)}/contact`, token, { method: 'PUT', body: JSON.stringify(payload) }),
   updateEmployeeProfile: (token: string, userId: string, payload: EmployeeProfileUpdatePayload) =>
     request<EmployeeProfile>(`/profiles/${encodeURIComponent(userId)}`, token, { method: 'PUT', body: JSON.stringify(payload) }),
-  employeeProfileFiles: (token: string, userId: string) =>
-    request<HrFile[]>(`/profiles/${encodeURIComponent(userId)}/files`, token),
-  uploadEmployeeProfileFile: (token: string, userId: string, file: File) =>
-    uploadHrFile(`/profiles/${encodeURIComponent(userId)}/files`, token, file),
+  employeeProfileFiles: (token: string, userId: string, signal?: AbortSignal) =>
+    request<HrFile[]>(`/profiles/${encodeURIComponent(userId)}/files`, token, { signal }),
+  uploadEmployeeProfileFile: (token: string, userId: string, file: File, onProgress?: UploadProgressHandler) =>
+    uploadHrFile(`/profiles/${encodeURIComponent(userId)}/files`, token, file, onProgress),
   employeeProfileFile: (token: string, fileId: string) =>
     download(`/profiles/files/${encodeURIComponent(fileId)}`, token),
   resetUserPassword: (token: string, userId: string) =>
@@ -131,11 +203,12 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ correctedCheckOutAt, reason }),
     }),
-  attendancePolicy: (token: string) => request<AttendancePolicy>('/attendance/policy', token),
+  attendancePolicy: (token: string, signal?: AbortSignal) =>
+    request<AttendancePolicy>('/attendance/policy', token, { signal }),
   updateAttendancePolicy: (token: string, policy: Omit<AttendancePolicy, 'timezone'>) =>
     request<AttendancePolicy>('/attendance/policy', token, { method: 'PUT', body: JSON.stringify(policy) }),
-  calendarMonth: (token: string, month: string) =>
-    request<CalendarDay[]>(`/calendar?month=${encodeURIComponent(month)}`, token),
+  calendarMonth: (token: string, month: string, signal?: AbortSignal) =>
+    request<CalendarDay[]>(`/calendar?month=${encodeURIComponent(month)}`, token, { signal }),
   setCalendarDay: (token: string, date: string, dayType: CalendarDay['dayType'], label: string) =>
     request<CalendarDay>(`/calendar/${encodeURIComponent(date)}`, token, {
       method: 'PUT',
@@ -150,12 +223,15 @@ export const api = {
   applyForLeave: (
     token: string,
     payload: { leaveType: LeaveType; startDate: string; endDate: string; reason: string },
-    certificate?: File
+    certificate?: File,
+    onProgress?: UploadProgressHandler,
   ) => {
     const form = new FormData();
     form.append('request', new Blob([JSON.stringify(payload)], { type: 'application/json' }));
     if (certificate) form.append('medicalCertificate', certificate);
-    return request<LeaveRequestRecord>('/leave/requests', token, { method: 'POST', body: form });
+    return onProgress
+      ? requestWithUploadProgress<LeaveRequestRecord>('/leave/requests', token, form, onProgress)
+      : request<LeaveRequestRecord>('/leave/requests', token, { method: 'POST', body: form });
   },
   decideLeave: (token: string, requestId: string, status: Exclude<LeaveStatus, 'PENDING'>, note: string) =>
     request<LeaveRequestRecord>(`/leave/requests/${encodeURIComponent(requestId)}/decision`, token, {
@@ -189,14 +265,20 @@ export const api = {
       token,
     );
   },
-  sendMessage: (token: string, conversationId: string, body: string, attachment?: File) => {
+  sendMessage: (
+    token: string,
+    conversationId: string,
+    body: string,
+    attachment?: File,
+    onProgress?: UploadProgressHandler,
+  ) => {
     const form = new FormData();
     form.append('body', body);
     if (attachment) form.append('attachment', attachment);
-    return request<ChatMessage>(`/messages/conversations/${encodeURIComponent(conversationId)}`, token, {
-      method: 'POST',
-      body: form,
-    });
+    const path = `/messages/conversations/${encodeURIComponent(conversationId)}`;
+    return onProgress
+      ? requestWithUploadProgress<ChatMessage>(path, token, form, onProgress)
+      : request<ChatMessage>(path, token, { method: 'POST', body: form });
   },
   messageAttachment: (token: string, attachmentId: string) =>
     download(`/messages/attachments/${encodeURIComponent(attachmentId)}`, token),
@@ -235,8 +317,8 @@ export const api = {
     token,
     { method: 'PUT', body: JSON.stringify({ status }) },
   ),
-  projectTasks: (token: string, projectId?: string) =>
-    request<TaskRecord[]>(`/tasks${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`, token),
+  projectTasks: (token: string, projectId?: string, signal?: AbortSignal) =>
+    request<TaskRecord[]>(`/tasks${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`, token, { signal }),
   createTask: (token: string, payload: {
     projectId: string; assigneeId: string; title: string; priority: string;
     dueDate?: string; description?: string;
@@ -245,29 +327,29 @@ export const api = {
     request<TaskRecord>(`/tasks/${encodeURIComponent(taskId)}/status`, token, {
       method: 'PUT', body: JSON.stringify({ status }),
     }),
-  taskComments: (token: string, taskId: string) =>
-    request<TaskComment[]>(`/tasks/${encodeURIComponent(taskId)}/comments`, token),
+  taskComments: (token: string, taskId: string, signal?: AbortSignal) =>
+    request<TaskComment[]>(`/tasks/${encodeURIComponent(taskId)}/comments`, token, { signal }),
   addTaskComment: (token: string, taskId: string, body: string) =>
     request<TaskComment>(`/tasks/${encodeURIComponent(taskId)}/comments`, token, {
       method: 'POST', body: JSON.stringify({ body }),
     }),
-  dailyReports: (token: string, projectId?: string) =>
-    request<DailyReport[]>(`/daily-reports${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`, token),
+  dailyReports: (token: string, projectId?: string, signal?: AbortSignal) =>
+    request<DailyReport[]>(`/daily-reports${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`, token, { signal }),
   createDailyReport: (token: string, payload: {
     projectId: string; reportDate: string; workDone: string; hours: number; blockers: string; nextPlan: string;
   }) => request<DailyReport>('/daily-reports', token, { method: 'POST', body: JSON.stringify(payload) }),
-  projectFiles: (token: string, projectId: string) =>
-    request<ProjectFile[]>(`/projects/${encodeURIComponent(projectId)}/files`, token),
-  uploadProjectFile: (token: string, projectId: string, file: File) =>
-    uploadFile(`/projects/${encodeURIComponent(projectId)}/files`, token, file),
-  taskFiles: (token: string, taskId: string) =>
-    request<ProjectFile[]>(`/tasks/${encodeURIComponent(taskId)}/files`, token),
-  uploadTaskFile: (token: string, taskId: string, file: File) =>
-    uploadFile(`/tasks/${encodeURIComponent(taskId)}/files`, token, file),
-  reportFiles: (token: string, reportId: string) =>
-    request<ProjectFile[]>(`/daily-reports/${encodeURIComponent(reportId)}/files`, token),
-  uploadReportFile: (token: string, reportId: string, file: File) =>
-    uploadFile(`/daily-reports/${encodeURIComponent(reportId)}/files`, token, file),
+  projectFiles: (token: string, projectId: string, signal?: AbortSignal) =>
+    request<ProjectFile[]>(`/projects/${encodeURIComponent(projectId)}/files`, token, { signal }),
+  uploadProjectFile: (token: string, projectId: string, file: File, onProgress?: UploadProgressHandler) =>
+    uploadFile(`/projects/${encodeURIComponent(projectId)}/files`, token, file, onProgress),
+  taskFiles: (token: string, taskId: string, signal?: AbortSignal) =>
+    request<ProjectFile[]>(`/tasks/${encodeURIComponent(taskId)}/files`, token, { signal }),
+  uploadTaskFile: (token: string, taskId: string, file: File, onProgress?: UploadProgressHandler) =>
+    uploadFile(`/tasks/${encodeURIComponent(taskId)}/files`, token, file, onProgress),
+  reportFiles: (token: string, reportId: string, signal?: AbortSignal) =>
+    request<ProjectFile[]>(`/daily-reports/${encodeURIComponent(reportId)}/files`, token, { signal }),
+  uploadReportFile: (token: string, reportId: string, file: File, onProgress?: UploadProgressHandler) =>
+    uploadFile(`/daily-reports/${encodeURIComponent(reportId)}/files`, token, file, onProgress),
   projectFile: (token: string, fileId: string) =>
     download(`/files/${encodeURIComponent(fileId)}`, token),
   complaints: (token: string) => request<ComplaintRecord[]>('/complaints', token),
@@ -295,10 +377,10 @@ export const api = {
     request<HiringCandidate>(`/hiring/candidates/${encodeURIComponent(candidateId)}/status`, token, {
       method: 'PUT', body: JSON.stringify({ status }),
     }),
-  candidateFiles: (token: string, candidateId: string) =>
-    request<HrFile[]>(`/hiring/candidates/${encodeURIComponent(candidateId)}/files`, token),
-  uploadCandidateFile: (token: string, candidateId: string, file: File) =>
-    uploadHrFile(`/hiring/candidates/${encodeURIComponent(candidateId)}/files`, token, file),
+  candidateFiles: (token: string, candidateId: string, signal?: AbortSignal) =>
+    request<HrFile[]>(`/hiring/candidates/${encodeURIComponent(candidateId)}/files`, token, { signal }),
+  uploadCandidateFile: (token: string, candidateId: string, file: File, onProgress?: UploadProgressHandler) =>
+    uploadHrFile(`/hiring/candidates/${encodeURIComponent(candidateId)}/files`, token, file, onProgress),
   onboardings: (token: string) => request<OnboardingRecord[]>('/onboarding', token),
   createOnboarding: (token: string, payload: { userId: string; startDate: string; checklist: string[] }) =>
     request<OnboardingRecord>('/onboarding', token, { method: 'POST', body: JSON.stringify(payload) }),
@@ -306,15 +388,15 @@ export const api = {
     request<OnboardingRecord>(`/onboarding/${encodeURIComponent(onboardingId)}/items/${encodeURIComponent(itemId)}`, token, {
       method: 'PUT', body: JSON.stringify({ completed }),
     }),
-  uploadOnboardingFile: (token: string, onboardingId: string, file: File) =>
-    uploadHrFile(`/onboarding/${encodeURIComponent(onboardingId)}/files`, token, file),
+  uploadOnboardingFile: (token: string, onboardingId: string, file: File, onProgress?: UploadProgressHandler) =>
+    uploadHrFile(`/onboarding/${encodeURIComponent(onboardingId)}/files`, token, file, onProgress),
   hrFile: (token: string, fileId: string) => download(`/hr/files/${encodeURIComponent(fileId)}`, token),
   financeAccounts: (token: string) => request<FinanceAccount[]>('/finance/accounts', token),
   createFinanceAccount: (token: string, payload: {
     companyName: string; accountNumber: string; upiId: string; openingBalance: number;
   }) => request<FinanceAccount>('/finance/accounts', token, { method: 'POST', body: JSON.stringify(payload) }),
-  financeTransactions: (token: string, accountId: string) =>
-    request<FinanceTransaction[]>(`/finance/accounts/${encodeURIComponent(accountId)}/transactions`, token),
+  financeTransactions: (token: string, accountId: string, signal?: AbortSignal) =>
+    request<FinanceTransaction[]>(`/finance/accounts/${encodeURIComponent(accountId)}/transactions`, token, { signal }),
   addFinanceTransaction: (token: string, accountId: string, payload: {
     transactionType: FinanceTransaction['transactionType']; category: string; description: string;
     counterparty: string; amount: number; paymentMode: string; transactionDate: string;
@@ -333,31 +415,46 @@ export const api = {
     request<void>(`/collection/links/${encodeURIComponent(linkId)}`, token, { method: 'DELETE' }),
   collectionSubmissions: (token: string) => request<CollectionSubmission[]>('/collection/submissions', token),
   collectionFile: (token: string, fileId: string) => download(`/collection/files/${encodeURIComponent(fileId)}`, token),
-  publicCollectionForm: (token: string) =>
-    request<PublicCollectionForm>(`/public/collection/${encodeURIComponent(token)}`),
+  publicCollectionForm: (token: string, signal?: AbortSignal) =>
+    request<PublicCollectionForm>(`/public/collection/${encodeURIComponent(token)}`, undefined, { signal }),
   submitCollection: (token: string, payload: {
     customerName: string; email: string; phone: string; place: string; company: string;
     purpose: string; budget: string; timeline: string; details: string; extraFields: Record<string, string>;
-  }, photo?: File) => {
+  }, photo?: File, onProgress?: UploadProgressHandler) => {
     const form = new FormData();
     form.append('submission', new Blob([JSON.stringify(payload)], { type: 'application/json' }));
     if (photo) form.append('photo', photo);
-    return request<CollectionSubmission>(`/public/collection/${encodeURIComponent(token)}`, undefined, {
-      method: 'POST', body: form,
-    });
+    const path = `/public/collection/${encodeURIComponent(token)}`;
+    return onProgress
+      ? requestWithUploadProgress<CollectionSubmission>(path, undefined, form, onProgress)
+      : request<CollectionSubmission>(path, undefined, { method: 'POST', body: form });
   },
 };
 
-function uploadFile(path: string, token: string, file: File): Promise<ProjectFile> {
+function uploadFile(
+  path: string,
+  token: string,
+  file: File,
+  onProgress?: UploadProgressHandler,
+): Promise<ProjectFile> {
   const form = new FormData();
   form.append('file', file);
-  return request<ProjectFile>(path, token, { method: 'POST', body: form });
+  return onProgress
+    ? requestWithUploadProgress<ProjectFile>(path, token, form, onProgress)
+    : request<ProjectFile>(path, token, { method: 'POST', body: form });
 }
 
-function uploadHrFile(path: string, token: string, file: File): Promise<HrFile> {
+function uploadHrFile(
+  path: string,
+  token: string,
+  file: File,
+  onProgress?: UploadProgressHandler,
+): Promise<HrFile> {
   const form = new FormData();
   form.append('file', file);
-  return request<HrFile>(path, token, { method: 'POST', body: form });
+  return onProgress
+    ? requestWithUploadProgress<HrFile>(path, token, form, onProgress)
+    : request<HrFile>(path, token, { method: 'POST', body: form });
 }
 
 async function download(path: string, token: string, accept = 'application/octet-stream'): Promise<Blob> {

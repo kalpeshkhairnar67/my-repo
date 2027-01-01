@@ -35,7 +35,7 @@ public class OfficeCalendarService {
         if (override.isPresent()) {
             return override.get().getDayType() == CalendarDayType.WORKING_SATURDAY;
         }
-        return date.getDayOfWeek() != DayOfWeek.SATURDAY && date.getDayOfWeek() != DayOfWeek.SUNDAY;
+        return date.getDayOfWeek() != DayOfWeek.SUNDAY;
     }
 
     @Transactional(readOnly = true)
@@ -55,9 +55,7 @@ public class OfficeCalendarService {
         for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
             CalendarDayType override = overrides.get(day);
             if (override == CalendarDayType.WORKING_SATURDAY
-                    || (override == null
-                    && day.getDayOfWeek() != DayOfWeek.SATURDAY
-                    && day.getDayOfWeek() != DayOfWeek.SUNDAY)) {
+                    || (override == null && day.getDayOfWeek() != DayOfWeek.SUNDAY)) {
                 count++;
             }
         }

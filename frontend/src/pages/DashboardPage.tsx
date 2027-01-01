@@ -52,6 +52,7 @@ export function DashboardPage() {
   const { token, user } = useAuth();
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState('');
+  const [selectedDate, setSelectedDate] = useState('');
   const [now, setNow] = useState(() => Date.now());
   const [actionPending, setActionPending] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -65,7 +66,7 @@ export function DashboardPage() {
     setRefreshing(true);
     setError('');
     try {
-      setData(await api.dashboard(token, signal));
+      setData(await api.dashboard(token, selectedDate || undefined, signal));
     } catch (cause) {
       if (signal?.aborted || sequence !== loadSequence.current) return;
       setError(cause instanceof Error ? cause.message : 'Cannot connect to server');
@@ -74,7 +75,7 @@ export function DashboardPage() {
         setRefreshing(false);
       }
     }
-  }, [token]);
+  }, [selectedDate, token]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -127,6 +128,11 @@ export function DashboardPage() {
           <p className="muted">All figures load from your CRM server — nothing on this page is sample data.</p>
         </div>
         <div className="dashboard-actions">
+          {canSeeTeam && <label className="dashboard-date-filter">
+            <span>Team attendance date</span>
+            <input type="date" value={selectedDate || data.date} max={data.today}
+              onChange={(event) => setSelectedDate(event.target.value)} />
+          </label>}
           <button type="button" className="button button-secondary" onClick={() => void load()}
             disabled={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh dashboard'}</button>
           {canManageCalendar && <Link to="/calendar" className="button button-secondary"><CalendarDays size={15} /> Office calendar</Link>}
@@ -178,16 +184,16 @@ export function DashboardPage() {
 
       {canSeeTeam && <div className="stat-grid">
         <StatCard label="Total workforce" value={workforce.total} caption="Active employees" icon={UsersRound} accent="blue" href="/users" />
-        <StatCard label="Present today" value={workforce.present} caption="Checked in" icon={CheckCircle2} accent="green" href="/attendance-overview?status=Present" />
-        <StatCard label="Absent today" value={workforce.absent} caption="After cutoff; excludes leave and holidays" icon={Users} accent="orange" href="/attendance-overview?status=Absent" />
+        <StatCard label="Present" value={workforce.present} caption={`Checked in on ${data.date}`} icon={CheckCircle2} accent="green" href={`/attendance-overview?date=${data.date}&status=Present`} />
+        <StatCard label="Absent" value={workforce.absent} caption={`Total minus present on ${data.date}`} icon={Users} accent="orange" href={`/attendance-overview?date=${data.date}&status=Absent`} />
         <StatCard label="Leave approvals" value={workforce.pendingApprovals} caption="Pending requests you can decide" icon={Clock} accent="pink" href="/leave?approvals=pending" />
       </div>}
 
       <div className={`dashboard-grid${canSeeTeam ? '' : ' dashboard-grid-single'}`}>
         {canSeeTeam && <section className="panel">
-          <PanelHeading title="Team status" subtitle="Live team records are served by your CRM backend." />
+          <PanelHeading title="Team status" subtitle={`Attendance records for ${data.date}.`} />
           {!canSeeTeam || data.team.length === 0 ? <p className="muted">No team attendance records are available for this date.</p> : (
-            <div className="table-scroll"><table className="data-table">
+            <div className="table-scroll team-status-scroll"><table className="data-table">
               <thead><tr><th>Employee</th><th>Role</th><th>Status</th><th>Work mode</th><th>Check-in</th></tr></thead>
               <tbody>{data.team.map((member) => <tr key={member.userId}>
                 <td><strong>{member.displayName}</strong><small>{member.employeeId}</small></td>

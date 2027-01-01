@@ -129,7 +129,17 @@ class ProjectIntegrationTest {
                 projectId, employee.getId(), "Implement endpoint", "HIGH",
                 LocalDate.parse("2026-02-01"), "Task description"
         ), managerPrincipal);
-        assertThat(projects.tasks(projectId, employeePrincipal)).extracting("id").containsExactly(task.id());
+        var leaderTask = projects.createTask(new TaskCreateRequest(
+                projectId, employee.getId(), "Review implementation", "MEDIUM", null, ""
+        ), leaderPrincipal);
+        assertThat(leaderTask.assigneeId()).isEqualTo(employee.getId());
+        assertThat(projects.updateTaskStatus(
+                leaderTask.id(), new TaskStatusRequest("COMPLETED"), leaderPrincipal).status())
+                .isEqualTo("COMPLETED");
+        assertThatThrownBy(() -> projects.tasks(projectId, outsiderPrincipal))
+                .isInstanceOf(ApiException.class);
+        assertThat(projects.tasks(projectId, employeePrincipal))
+                .extracting("id").containsExactlyInAnyOrder(task.id(), leaderTask.id());
         assertThatThrownBy(() -> projects.tasks(projectId, outsiderPrincipal))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("not authorised");
@@ -141,7 +151,10 @@ class ProjectIntegrationTest {
                 .isInstanceOf(ApiException.class);
 
         projects.updateTaskStatus(task.id(), new TaskStatusRequest("IN_PROGRESS"), employeePrincipal);
-        assertThat(projects.tasks(projectId, employeePrincipal).getFirst().status()).isEqualTo("IN_PROGRESS");
+        assertThat(projects.tasks(projectId, employeePrincipal))
+                .filteredOn(item -> item.id().equals(task.id()))
+                .singleElement()
+                .satisfies(item -> assertThat(item.status()).isEqualTo("IN_PROGRESS"));
         assertThat(projects.addComment(task.id(), new TaskCommentRequest("Started implementation"),
                 employeePrincipal).authorId()).isEqualTo(employee.getId());
 

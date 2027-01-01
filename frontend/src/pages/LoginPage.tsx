@@ -24,7 +24,7 @@ export function LoginPage() {
   return (
     <div className="auth-layout">
       <section className="auth-visual">
-        <img src="/brand/sarg-logo.png" alt="Sarg Softech" />
+        <img src="/brand/sarg-mark.svg" alt="Sarg Softech" />
         <div>
           <small className="auth-kicker">SARG SOFTECH CRM</small>
           <h1>One calm workspace for focused teams.</h1>

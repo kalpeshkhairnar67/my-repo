@@ -27,11 +27,13 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.UUID;
@@ -188,7 +190,7 @@ class LeaveIntegrationTest {
 
         assertThatThrownBy(() -> leave.apply(
                 new LeaveApplicationRequest(LeaveType.PAID,
-                        java.time.LocalDate.parse("2025-01-11"),
+                        java.time.LocalDate.parse("2025-01-12"),
                         java.time.LocalDate.parse("2025-01-12"),
                         "Weekend only"),
                 null,
@@ -197,13 +199,25 @@ class LeaveIntegrationTest {
     }
 
     @Test
-    void nonWorkingDaysDoNotDeductButExplicitWorkingSaturdayDoes() {
-        calendar.setDay(
-                java.time.LocalDate.parse("2025-01-11"),
-                new com.sargsoftech.sargcrm.dto.CalendarDayRequest(
-                        com.sargsoftech.sargcrm.entity.CalendarDayType.WORKING_SATURDAY, "Make-up shift"),
-                admin.getId()
+    void SaturdaysAreWorkingAndSundaysAreWeeklyHolidaysForLeave() {
+        var saturday = leave.apply(
+                new LeaveApplicationRequest(LeaveType.PAID,
+                        java.time.LocalDate.parse("2025-01-11"),
+                        java.time.LocalDate.parse("2025-01-11"),
+                        "Saturday workday"),
+                null,
+                employeePrincipal
         );
+        assertThat(saturday.requestedDays()).isEqualTo(1);
+
+        assertThatThrownBy(() -> leave.apply(
+                new LeaveApplicationRequest(LeaveType.PAID,
+                        java.time.LocalDate.parse("2025-01-12"),
+                        java.time.LocalDate.parse("2025-01-12"),
+                        "Sunday holiday"),
+                null,
+                otherEmployeePrincipal
+        )).isInstanceOf(ApiException.class);
 
         var application = leave.apply(
                 new LeaveApplicationRequest(LeaveType.PAID,
@@ -211,7 +225,7 @@ class LeaveIntegrationTest {
                         java.time.LocalDate.parse("2025-01-13"),
                         "Weekend and Monday leave"),
                 null,
-                employeePrincipal
+                otherEmployeePrincipal
         );
         assertThat(application.requestedDays()).isEqualTo(2);
     }
@@ -252,7 +266,7 @@ class LeaveIntegrationTest {
         var fullYear = leave.apply(
                 new LeaveApplicationRequest(LeaveType.PAID,
                         java.time.LocalDate.parse("2025-01-07"),
-                        java.time.LocalDate.parse("2025-01-22"),
+                        java.time.LocalDate.parse("2025-01-20"),
                         "Planned time off"),
                 null,
                 employeePrincipal
@@ -260,8 +274,8 @@ class LeaveIntegrationTest {
         assertThat(fullYear.requestedDays()).isEqualTo(12);
         assertThatThrownBy(() -> leave.apply(
                 new LeaveApplicationRequest(LeaveType.PAID,
-                        java.time.LocalDate.parse("2025-01-23"),
-                        java.time.LocalDate.parse("2025-01-23"),
+                        java.time.LocalDate.parse("2025-01-21"),
+                        java.time.LocalDate.parse("2025-01-21"),
                         "Over the annual allowance"),
                 null,
                 employeePrincipal
@@ -346,7 +360,7 @@ class LeaveIntegrationTest {
     }
 
     @Test
-    void approvedLeaveIsShownInTeamStatusAndCountedAsNotPresent() {
+    void dashboardCountsEveryNonPresentEmployeeAsAbsent() {
         var application = leave.apply(new LeaveApplicationRequest(LeaveType.SICK,
                 java.time.LocalDate.parse("2025-01-06"), java.time.LocalDate.parse("2025-01-06"),
                 "Unwell"), null, employeePrincipal);
@@ -360,8 +374,39 @@ class LeaveIntegrationTest {
                     assertThat(member.status()).isEqualTo("On leave");
                     assertThat(member.startedAt()).isNull();
                 });
-        var workforce = dashboard.view(hrPrincipal).workforce();
-        assertThat(workforce.absent()).isEqualTo(workforce.total() - workforce.present());
+        var beforeCutoff = attendance.team(java.time.LocalDate.parse("2025-01-06"));
+        long presentBeforeCutoff = beforeCutoff.stream().filter(member -> member.status().equals("Present")).count();
+        assertThat(dashboard.view(hrPrincipal).workforce().absent())
+                .isEqualTo(beforeCutoff.size() - presentBeforeCutoff);
+
+        clock.setInstant(Instant.parse("2025-01-06T13:01:00Z"));
+        var afterCutoff = attendance.team(java.time.LocalDate.parse("2025-01-06"));
+        long presentAfterCutoff = afterCutoff.stream().filter(member -> member.status().equals("Present")).count();
+        assertThat(afterCutoff)
+                .filteredOn(member -> member.userId().equals(employee.getId()))
+                .singleElement()
+                .satisfies(member -> assertThat(member.status()).isEqualTo("On leave"));
+        assertThat(dashboard.view(hrPrincipal).workforce().absent())
+                .isEqualTo(afterCutoff.size() - presentAfterCutoff);
+
+        clock.setInstant(Instant.parse("2025-01-05T13:01:00Z"));
+        var holidayTeam = attendance.team(java.time.LocalDate.parse("2025-01-05"));
+        assertThat(holidayTeam).allSatisfy(member -> assertThat(member.status()).isEqualTo("Holiday"));
+        assertThat(dashboard.view(hrPrincipal).workforce().absent()).isEqualTo(holidayTeam.size());
+    }
+
+    @Test
+    void dashboardUsesSelectedHistoricalDateAndRejectsFutureDates() {
+        LocalDate historicalDate = LocalDate.parse("2025-01-05");
+        var response = dashboard.view(hrPrincipal, historicalDate);
+
+        assertThat(response.date()).isEqualTo(historicalDate);
+        assertThat(response.today()).isEqualTo(LocalDate.parse("2025-01-06"));
+        assertThat(response.team()).allSatisfy(member -> assertThat(member.status()).isEqualTo("Holiday"));
+        assertThat(response.workforce().absent()).isEqualTo(response.workforce().total());
+        assertThatThrownBy(() -> dashboard.view(hrPrincipal, LocalDate.parse("2025-01-07")))
+                .isInstanceOfSatisfying(ApiException.class, exception ->
+                        assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
 
     private UserAccount createUser(UserRole role) {

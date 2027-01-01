@@ -38,9 +38,15 @@ export function FinancePage() {
       setTransactions([]);
       return;
     }
-    api.financeTransactions(token, selectedAccount)
-      .then(setTransactions)
-      .catch((cause: unknown) => setError(message(cause, 'Account transactions could not be loaded')));
+    const controller = new AbortController();
+    api.financeTransactions(token, selectedAccount, controller.signal)
+      .then((rows) => {
+        if (!controller.signal.aborted) setTransactions(rows);
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) setError(message(cause, 'Account transactions could not be loaded'));
+      });
+    return () => controller.abort();
   }, [selectedAccount, token]);
 
   async function createAccount(event: FormEvent<HTMLFormElement>) {
@@ -89,10 +95,10 @@ export function FinancePage() {
     <header className="welcome-row"><div><p className="eyebrow">Finance</p><h1>Company accounts</h1>
       <p className="muted">Account balances are derived from an append-only transaction ledger.</p></div></header>
     {error && <p className="form-error" role="alert">{error}</p>}
-    <section className="project-summary-stats">
-      <span><b>{money(summary?.income ?? 0)}</b> income this month</span>
-      <span><b>{money(summary?.expenses ?? 0)}</b> expenses this month</span>
-      <span><b>{money(summary?.net ?? 0)}</b> net this month</span>
+    <section className="finance-summary-grid" aria-label="Monthly finance summary">
+      <article><span>Income this month</span><strong>{money(summary?.income ?? 0)}</strong></article>
+      <article><span>Expenses this month</span><strong>{money(summary?.expenses ?? 0)}</strong></article>
+      <article><span>Net this month</span><strong>{money(summary?.net ?? 0)}</strong></article>
     </section>
     <form className="panel auth-form" onSubmit={(event) => void createAccount(event)}>
       <h2><Plus size={17} /> Add company account</h2>
@@ -102,17 +108,22 @@ export function FinancePage() {
       <label>Opening balance<input type="number" name="openingBalance" min="0" step="0.01" defaultValue="0" required /></label>
       <button className="button button-primary" type="submit">Create account</button>
     </form>
-    <section className="panel">
-      <div className="panel-heading"><div><h2>Accounts</h2><p>{accounts.length} company account{accounts.length === 1 ? '' : 's'}</p></div>
-        <label>Account<select value={selectedAccount} onChange={(event) => setSelectedAccount(event.target.value)}>
-          {accounts.length === 0 && <option value="">No accounts</option>}
-          {accounts.map((account) => <option key={account.id} value={account.id}>{account.companyName} · {account.accountNumber}</option>)}
-        </select></label>
+    <section className="panel finance-accounts-panel">
+      <div className="panel-heading"><div><h2>Company accounts</h2><p>Select an account to review its transactions.</p></div>
+        <span className="muted">{accounts.length} account{accounts.length === 1 ? '' : 's'}</span>
       </div>
-      {accounts.map((account) => <article className="user-row" key={account.id}>
-        <div><strong>{account.companyName}</strong><p>Account {account.accountNumber}{account.upiId ? ` · ${account.upiId}` : ''}</p></div>
-        <div><strong>{money(account.currentBalance)}</strong><small>Income {money(account.income)} · Expenses {money(account.expenses)}</small></div>
-      </article>)}
+      {accounts.length === 0 ? <p className="muted">No company accounts have been added.</p> : (
+        <div className="finance-account-list">
+          {accounts.map((account) => <button type="button" key={account.id}
+            className={`finance-account-card${selectedAccount === account.id ? ' finance-account-selected' : ''}`}
+            aria-pressed={selectedAccount === account.id} onClick={() => setSelectedAccount(account.id)}>
+            <span>{account.companyName}</span>
+            <small>Account {account.accountNumber}{account.upiId ? ` · ${account.upiId}` : ''}</small>
+            <strong>{money(account.currentBalance)}</strong>
+            <small>Income {money(account.income)} · Expenses {money(account.expenses)}</small>
+          </button>)}
+        </div>
+      )}
     </section>
     {selectedAccount && <form className="panel auth-form" onSubmit={(event) => void createTransaction(event)}>
       <h2>Record transaction</h2>
@@ -127,7 +138,7 @@ export function FinancePage() {
     </form>}
     <section className="panel"><h2>Recent transactions</h2>
       {transactions.length === 0 ? <p className="muted">No transactions recorded for this account.</p>
-        : <div className="table-scroll"><table className="data-table">
+        : <div className="table-scroll finance-transactions-scroll"><table className="data-table">
           <thead><tr><th>Date</th><th>Type</th><th>Category</th><th>Description</th><th>Counterparty</th><th>Amount</th></tr></thead>
           <tbody>{transactions.map((transaction) => <tr key={transaction.id}>
             <td>{transaction.transactionDate}</td><td>{transaction.transactionType}</td><td>{transaction.category}</td>

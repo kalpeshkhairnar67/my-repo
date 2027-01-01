@@ -1,9 +1,10 @@
+import { Building2, Home } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { StatusState } from '../components/StatusState';
-import type { AttendanceHistory, AttendanceReview, AttendanceSummary, AttendanceTeamMember } from '../types';
+import type { AttendanceHistory, AttendanceSummary, AttendanceTeamMember, AttendanceWorkMode } from '../types';
 
 function localDateInKolkata(date: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
@@ -13,17 +14,6 @@ function formatDuration(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   return `${hours}h ${minutes}m`;
-}
-
-function dateTimeLocal(value: string | null): string {
-  const date = value ? new Date(value) : new Date();
-  const time = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(date);
-  return `${localDateInKolkata(date)}T${time}`;
 }
 
 function formatIndiaDateTime(value: string): string {
@@ -58,51 +48,44 @@ export function AttendancePage({ teamMode = false }: { teamMode?: boolean }) {
   const [rangeFrom, setRangeFrom] = useState(() => validDateParam(searchParams.get('from'), monthStart));
   const [rangeTo, setRangeTo] = useState(() => validDateParam(searchParams.get('to'), today));
   const [team, setTeam] = useState<AttendanceTeamMember[]>([]);
-  const [reviews, setReviews] = useState<AttendanceReview[]>([]);
   const [teamDate, setTeamDate] = useState(() => validDateParam(searchParams.get('date'), today));
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState(() => teamStatusFromQuery(searchParams.get('status')));
-  const [checkoutValues, setCheckoutValues] = useState<Record<string, string>>({});
-  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [workMode, setWorkMode] = useState<AttendanceWorkMode>('WFO');
   const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState('');
+  const [actionPending, setActionPending] = useState(false);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const loadSequence = useRef(0);
-  const isHrAdmin = user?.role === 'ADMIN' || user?.role === 'HR';
-  const canSeeTeam = isHrAdmin;
+  const canSeeTeam = user?.role === 'ADMIN' || user?.role === 'HR';
 
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!token) return;
     const sequence = ++loadSequence.current;
     setError('');
     try {
-      const [personalHistory, summaryData, previousSummary, teamRows, reviewRows] = await Promise.all([
+      if (teamMode) {
+        const teamRows = canSeeTeam ? await api.attendanceTeam(token, teamDate, signal) : [];
+        if (sequence !== loadSequence.current) return;
+        setTeam(teamRows);
+        return;
+      }
+      const [personalHistory, summaryData, previousSummary] = await Promise.all([
         api.attendanceHistory(token, rangeFrom, rangeTo, signal),
         api.attendanceSummary(token, undefined, signal),
         api.attendanceSummary(token, previousWeekDate, signal),
-        teamMode && canSeeTeam ? api.attendanceTeam(token, teamDate, signal) : Promise.resolve([]),
-        isHrAdmin ? api.attendanceReviews(token, signal) : Promise.resolve([]),
       ]);
       if (sequence !== loadSequence.current) return;
       setHistory(personalHistory);
       setSummary(summaryData);
       setPreviousWeekSummary(previousSummary);
-      setTeam(teamRows);
-      setReviews(reviewRows);
-      setCheckoutValues((existing) => {
-        const values = { ...existing };
-        reviewRows.forEach((review) => {
-          values[review.id] ??= dateTimeLocal(review.checkedOutAt);
-        });
-        return values;
-      });
     } catch (cause) {
       if (signal?.aborted || sequence !== loadSequence.current) return;
       setError(cause instanceof Error ? cause.message : 'Attendance records could not be loaded');
     } finally {
       if (sequence === loadSequence.current && !signal?.aborted) setLoading(false);
     }
-  }, [canSeeTeam, isHrAdmin, previousWeekDate, rangeFrom, rangeTo, teamDate, teamMode, token]);
+  }, [canSeeTeam, previousWeekDate, rangeFrom, rangeTo, teamDate, teamMode, token]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -110,23 +93,26 @@ export function AttendancePage({ teamMode = false }: { teamMode?: boolean }) {
     return () => controller.abort();
   }, [load]);
 
-  async function correct(review: AttendanceReview) {
-    if (!token) return;
-    const checkoutAt = checkoutValues[review.id];
-    const reason = reasons[review.id]?.trim();
-    if (!checkoutAt || !reason) {
-      setError('Enter a corrected checkout time and reason before saving.');
-      return;
-    }
-    setBusyId(review.id);
-    setError('');
+  async function toggleAttendance() {
+    if (!token || !summary || actionPending) return;
+    setActionPending(true);
+    setActionError('');
     try {
-      await api.correctOvertime(token, review.id, new Date(`${checkoutAt}:00+05:30`).toISOString(), reason);
-      await load();
+      const updatedSummary = summary.checkedIn
+        ? await api.checkOut(token)
+        : await api.checkIn(token, workMode);
+      setSummary(updatedSummary);
+      try {
+        setHistory(await api.attendanceHistory(token, rangeFrom, rangeTo));
+      } catch (cause) {
+        setActionError(`Attendance was updated, but history could not be refreshed: ${
+          cause instanceof Error ? cause.message : 'Unknown error'
+        }`);
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Correction could not be saved');
+      setActionError(cause instanceof Error ? cause.message : 'Attendance could not be updated');
     } finally {
-      setBusyId('');
+      setActionPending(false);
     }
   }
 
@@ -175,6 +161,30 @@ export function AttendancePage({ teamMode = false }: { teamMode?: boolean }) {
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
 
+      {!teamMode && summary && <section className="panel attendance-action-panel">
+        <div>
+          <h2>{summary.checkedIn ? 'You are checked in' : 'No active attendance session'}</h2>
+          <p className="muted">{summary.checkedIn
+            ? `Work mode: ${summary.workMode ?? 'WFO'}`
+            : 'Choose your work location before checking in.'}</p>
+        </div>
+        {!summary.checkedIn && <div className="attendance-page-work-modes" role="group" aria-label="Choose work location">
+          <button type="button" className={`attendance-page-work-mode${workMode === 'WFO' ? ' attendance-page-work-mode-selected' : ''}`}
+            onClick={() => setWorkMode('WFO')} disabled={actionPending} aria-pressed={workMode === 'WFO'}>
+            <Building2 size={18} /><span>OFFICE</span>
+          </button>
+          <button type="button" className={`attendance-page-work-mode${workMode === 'WFH' ? ' attendance-page-work-mode-selected' : ''}`}
+            onClick={() => setWorkMode('WFH')} disabled={actionPending} aria-pressed={workMode === 'WFH'}>
+            <Home size={18} /><span>HOME</span>
+          </button>
+        </div>}
+        <button type="button" className={`button ${summary.checkedIn ? 'button-danger' : 'button-success'}`}
+          onClick={() => void toggleAttendance()} disabled={actionPending}>
+          {actionPending ? 'Saving…' : summary.checkedIn ? 'Check out' : 'Check in'}
+        </button>
+        {actionError && <p className="form-error" role="alert">{actionError}</p>}
+      </section>}
+
       {teamMode && canSeeTeam && <section className="panel">
         <div className="panel-heading"><div><h2>Team status · {teamDate}</h2><p>Choose a day to inspect team attendance.</p></div>
           <div className="team-tools">
@@ -222,7 +232,7 @@ export function AttendancePage({ teamMode = false }: { teamMode?: boolean }) {
         )}
       </section>}
 
-      <section className="panel">
+      {!teamMode && <section className="panel">
         <div className="panel-heading"><div><h2>My sessions · {rangeFrom} to {rangeTo}</h2><p>Regular and overtime are tracked separately.</p></div>
           <div className="team-tools">
             <label className="search-label">From<input type="date" value={rangeFrom} onChange={(event) => {
@@ -253,7 +263,7 @@ export function AttendancePage({ teamMode = false }: { teamMode?: boolean }) {
           <div><span>Previous week overtime</span><strong>{formatDuration(previousWeekSummary?.overtimeSecondsThisWeek ?? 0)}</strong></div>
         </div>}
         <h3 className="chart-title">Regular hours by day</h3>
-        <div className="monthly-chart" role="img" aria-label="Regular attendance hours by day this month">
+        <div className="monthly-chart attendance-monthly-chart" role="img" aria-label="Regular attendance hours by day this month">
           {monthDays.map((day) => <div className="chart-column" key={day.date} title={`${day.date}: ${formatDuration(day.regular)}`}>
             <i style={{ height: `${Math.min(100, day.regular / 324)}%` }} />
             <small>{Number(day.date.slice(8, 10))}</small>
@@ -271,23 +281,6 @@ export function AttendancePage({ teamMode = false }: { teamMode?: boolean }) {
               <td>{item.reviewRequired ? 'Awaiting HR/Admin' : '—'}</td>
             </tr>)}</tbody>
           </table></div>
-        )}
-      </section>
-
-      {isHrAdmin && <section className="panel">
-        <h2>Overtime review queue</h2>
-        {reviews.length === 0 ? <p className="muted">No overtime sessions require review.</p> : (
-          <div className="review-list">{reviews.map((review) => (
-            <article className="review-card" key={review.id}>
-              <div><strong>{review.displayName}</strong><small>{review.employeeId} · {review.workMode} · Started {formatIndiaDateTime(review.startedAt)}</small>
-                <span>Current duration: {review.checkedOutAt ? formatDuration(review.durationSeconds) : 'Open session'}</span></div>
-              <label>Correct checkout<input type="datetime-local" value={checkoutValues[review.id] ?? ''} onChange={(event) => setCheckoutValues((values) => ({ ...values, [review.id]: event.target.value }))} /></label>
-              <label>Reason<input maxLength={500} value={reasons[review.id] ?? ''} onChange={(event) => setReasons((values) => ({ ...values, [review.id]: event.target.value }))} /></label>
-              <button type="button" className="button button-primary" disabled={busyId === review.id} onClick={() => void correct(review)}>
-                {busyId === review.id ? 'Saving…' : 'Apply correction'}
-              </button>
-            </article>
-          ))}</div>
         )}
       </section>}
     </div>

@@ -216,6 +216,8 @@ export interface NotificationItem {
   type: string;
   title: string;
   body: string;
+  senderName: string | null;
+  contextLabel: string | null;
   link: string | null;
   createdAt: string;
   readAt: string | null;
@@ -454,6 +456,8 @@ export interface DashboardData {
   workforce: WorkforceSummary;
   feed: FeedItem[];
   team: AttendanceTeamMember[];
+  date: string;
+  today: string;
 }
 
 export interface SetupPayload {

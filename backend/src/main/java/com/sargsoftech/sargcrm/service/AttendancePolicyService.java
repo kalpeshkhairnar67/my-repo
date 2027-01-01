@@ -9,8 +9,14 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalTime;
+
 @Service
 public class AttendancePolicyService {
+
+    private static final LocalTime WORK_START = LocalTime.of(9, 30);
+    private static final LocalTime WORK_END = LocalTime.of(18, 30);
+    private static final int WEEKLY_TARGET_HOURS = 54;
 
     private final AttendancePolicyRepository policies;
     private final AuditService auditService;
@@ -32,6 +38,14 @@ public class AttendancePolicyService {
 
     @Transactional
     public AttendancePolicyResponse update(AttendancePolicyRequest request, String actorId) {
+        if (!request.workStart().equals(WORK_START)
+                || !request.workEnd().equals(WORK_END)
+                || request.weeklyTargetHours() != WEEKLY_TARGET_HOURS) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "Regular hours are fixed at 09:30–18:30 with a 54-hour weekly target"
+            );
+        }
         if (!request.workStart().isBefore(request.workEnd())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Work start must be earlier than work end");
         }

@@ -79,7 +79,7 @@ class CommunicationIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        first = createUser(UserRole.EMPLOYEE);
+        first = createUser(UserRole.TEAM_LEADER);
         second = createUser(UserRole.EMPLOYEE);
         outsider = createUser(UserRole.EMPLOYEE);
         manager = createUser(UserRole.HR);
@@ -137,7 +137,12 @@ class CommunicationIntegrationTest {
         assertThatThrownBy(() -> communication.markRead(sent.id(), outsiderPrincipal))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("not a member");
-        assertThat(communication.notifications(secondPrincipal)).hasSize(1);
+        assertThat(communication.notifications(secondPrincipal))
+                .singleElement()
+                .satisfies(notification -> {
+                    assertThat(notification.senderName()).isEqualTo(first.getDisplayName());
+                    assertThat(notification.contextLabel()).isEqualTo("Private Chat");
+                });
         assertThatThrownBy(() -> communication.messages(conversation.id(), outsiderPrincipal))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("not a member");
@@ -150,6 +155,18 @@ class CommunicationIntegrationTest {
 
         assertThat(communication.messages(conversation.id(), secondPrincipal).getFirst().readAt()).isNotNull();
         assertThat(communication.unreadCounts(secondPrincipal).messages()).isZero();
+    }
+
+    @Test
+    void teamLeaderCanExchangePrivateMessagesAndReceiveNotifications() {
+        var conversation = communication.openPrivate(second.getId(), firstPrincipal);
+        communication.sendMessage(conversation.id(), "Leader update", null, firstPrincipal);
+        communication.sendMessage(conversation.id(), "Employee response", null, secondPrincipal);
+
+        assertThat(communication.messages(conversation.id(), firstPrincipal))
+                .extracting("body").containsExactly("Leader update", "Employee response");
+        assertThat(communication.notifications(firstPrincipal))
+                .anySatisfy(notification -> assertThat(notification.body()).isEqualTo("Employee response"));
     }
 
     @Test
@@ -201,6 +218,24 @@ class CommunicationIntegrationTest {
         }
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM conversations WHERE kind = 'GENERAL'", Long.class)).isEqualTo(1);
+    }
+
+    @Test
+    void generalChatNotificationsIdentifyTheSenderAndChat() {
+        communication.conversations(firstPrincipal);
+        communication.sendMessage(
+                "00000000-0000-0000-0000-000000000001",
+                "Company update",
+                null,
+                firstPrincipal
+        );
+
+        assertThat(communication.notifications(secondPrincipal))
+                .singleElement()
+                .satisfies(notification -> {
+                    assertThat(notification.senderName()).isEqualTo(first.getDisplayName());
+                    assertThat(notification.contextLabel()).isEqualTo("General Chat");
+                });
     }
 
     @Test

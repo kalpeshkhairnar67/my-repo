@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
+import { ThemeToggle } from './components/ThemeToggle';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { DashboardPage } from './pages/DashboardPage';
 import { LoginPage } from './pages/LoginPage';
@@ -45,31 +46,39 @@ function AuthRoute({ children }: { children: ReactNode }) {
 }
 
 function AppRoutes() {
+  const location = useLocation();
+  const showPublicThemeToggle = location.pathname === '/login'
+    || location.pathname === '/setup'
+    || location.pathname.startsWith('/collection/submit/');
+
   return (
-    <Routes>
-      <Route path="/login" element={<AuthRoute><LoginPage /></AuthRoute>} />
-      <Route path="/setup" element={<AuthRoute><SetupPage /></AuthRoute>} />
-      <Route path="/" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
-      <Route path="/users" element={<ProtectedRoute roles={['ADMIN', 'HR']}><UsersPage /></ProtectedRoute>} />
-      <Route path="/profile" element={<ProtectedRoute><AccountPage mode="profile" /></ProtectedRoute>} />
-      <Route path="/change-password" element={<ProtectedRoute><AccountPage mode="password" /></ProtectedRoute>} />
-      <Route path="/attendance" element={<ProtectedRoute roles={ALL_ROLES}><AttendancePage /></ProtectedRoute>} />
-      <Route path="/attendance-overview" element={<ProtectedRoute roles={['ADMIN', 'HR']}><AttendancePage teamMode /></ProtectedRoute>} />
-      <Route path="/calendar" element={<ProtectedRoute roles={['ADMIN', 'HR']}><CalendarPage /></ProtectedRoute>} />
-      <Route path="/leave" element={<ProtectedRoute roles={ALL_ROLES}><LeavePage /></ProtectedRoute>} />
-      <Route path="/notifications" element={<ProtectedRoute roles={ALL_ROLES}><NotificationsPage /></ProtectedRoute>} />
-      <Route path="/messages" element={<ProtectedRoute roles={ALL_ROLES}><MessagesPage /></ProtectedRoute>} />
-      <Route path="/feed" element={<ProtectedRoute roles={ALL_ROLES}><FeedPage /></ProtectedRoute>} />
-      <Route path="/tasks" element={<ProtectedRoute roles={['ADMIN', 'PROJECT_MANAGER', 'TEAM_LEADER', 'EMPLOYEE']}><ProjectTaskPage /></ProtectedRoute>} />
-      <Route path="/complaints" element={<ProtectedRoute roles={ALL_ROLES}><PeopleOperationsPage /></ProtectedRoute>} />
-      <Route path="/performance" element={<ProtectedRoute roles={ALL_ROLES}><PeopleOperationsPage /></ProtectedRoute>} />
-      <Route path="/hiring" element={<ProtectedRoute roles={['ADMIN', 'HR']}><PeopleOperationsPage /></ProtectedRoute>} />
-      <Route path="/onboarding" element={<ProtectedRoute roles={ALL_ROLES}><PeopleOperationsPage /></ProtectedRoute>} />
-      <Route path="/accounts" element={<ProtectedRoute roles={['ADMIN']}><FinancePage /></ProtectedRoute>} />
-      <Route path="/collection" element={<ProtectedRoute roles={['ADMIN']}><CollectionPage /></ProtectedRoute>} />
-      <Route path="/collection/submit/:token" element={<PublicCollectionPage />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <>
+      <Routes>
+        <Route path="/login" element={<AuthRoute><LoginPage /></AuthRoute>} />
+        <Route path="/setup" element={<AuthRoute><SetupPage /></AuthRoute>} />
+        <Route path="/" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
+        <Route path="/users" element={<ProtectedRoute roles={['ADMIN', 'HR']}><UsersPage /></ProtectedRoute>} />
+        <Route path="/profile" element={<ProtectedRoute><AccountPage mode="profile" /></ProtectedRoute>} />
+        <Route path="/change-password" element={<ProtectedRoute><AccountPage mode="password" /></ProtectedRoute>} />
+        <Route path="/attendance" element={<ProtectedRoute roles={ALL_ROLES}><AttendancePage /></ProtectedRoute>} />
+        <Route path="/attendance-overview" element={<ProtectedRoute roles={['ADMIN', 'HR']}><AttendancePage teamMode /></ProtectedRoute>} />
+        <Route path="/calendar" element={<ProtectedRoute roles={['ADMIN', 'HR']}><CalendarPage /></ProtectedRoute>} />
+        <Route path="/leave" element={<ProtectedRoute roles={ALL_ROLES}><LeavePage /></ProtectedRoute>} />
+        <Route path="/notifications" element={<ProtectedRoute roles={ALL_ROLES}><NotificationsPage /></ProtectedRoute>} />
+        <Route path="/messages" element={<ProtectedRoute roles={ALL_ROLES}><MessagesPage /></ProtectedRoute>} />
+        <Route path="/feed" element={<ProtectedRoute roles={ALL_ROLES}><FeedPage /></ProtectedRoute>} />
+        <Route path="/tasks" element={<ProtectedRoute roles={['ADMIN', 'PROJECT_MANAGER', 'TEAM_LEADER', 'EMPLOYEE']}><ProjectTaskPage /></ProtectedRoute>} />
+        <Route path="/complaints" element={<ProtectedRoute roles={ALL_ROLES}><PeopleOperationsPage /></ProtectedRoute>} />
+        <Route path="/performance" element={<ProtectedRoute roles={ALL_ROLES}><PeopleOperationsPage /></ProtectedRoute>} />
+        <Route path="/hiring" element={<ProtectedRoute roles={['ADMIN', 'HR']}><PeopleOperationsPage /></ProtectedRoute>} />
+        <Route path="/onboarding" element={<ProtectedRoute roles={ALL_ROLES}><PeopleOperationsPage /></ProtectedRoute>} />
+        <Route path="/accounts" element={<ProtectedRoute roles={['ADMIN']}><FinancePage /></ProtectedRoute>} />
+        <Route path="/collection" element={<ProtectedRoute roles={['ADMIN']}><CollectionPage /></ProtectedRoute>} />
+        <Route path="/collection/submit/:token" element={<PublicCollectionPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      {showPublicThemeToggle && <ThemeToggle className="icon-button standalone-theme-toggle" />}
+    </>
   );
 }
 

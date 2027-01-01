@@ -47,6 +47,7 @@ public class AuthService {
     private final SecureRandom secureRandom = new SecureRandom();
     private final String setupToken;
     private final int loginAttemptLimit;
+    private final int loginIpAttemptLimit;
     private final Duration loginWindow;
     private final Duration refreshTokenDuration;
     private final String dummyPasswordHash;
@@ -62,6 +63,7 @@ public class AuthService {
             Clock clock,
             @Value("${app.setup-token}") String setupToken,
             @Value("${app.auth.login-attempt-limit}") int loginAttemptLimit,
+            @Value("${app.auth.login-ip-attempt-limit}") int loginIpAttemptLimit,
             @Value("${app.auth.login-window-minutes}") long loginWindowMinutes,
             @Value("${app.auth.refresh-token-days}") long refreshTokenDays
     ) {
@@ -75,6 +77,7 @@ public class AuthService {
         this.clock = clock;
         this.setupToken = setupToken;
         this.loginAttemptLimit = loginAttemptLimit;
+        this.loginIpAttemptLimit = loginIpAttemptLimit;
         this.loginWindow = Duration.ofMinutes(loginWindowMinutes);
         this.refreshTokenDuration = Duration.ofDays(refreshTokenDays);
         this.dummyPasswordHash = passwordEncoder.encode("invalid-login-timing-placeholder");
@@ -116,7 +119,8 @@ public class AuthService {
         String address = sourceIp == null || sourceIp.isBlank() ? "unknown" : sourceIp;
         Instant now = clock.instant();
 
-        if (loginAttempts.isThrottled(identifierHash, address, now.minus(loginWindow), loginAttemptLimit)) {
+        if (loginAttempts.isThrottled(
+                identifierHash, address, now.minus(loginWindow), loginAttemptLimit, loginIpAttemptLimit)) {
             loginAttempts.record(identifierHash, address, null, false);
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, INVALID_CREDENTIALS);
         }

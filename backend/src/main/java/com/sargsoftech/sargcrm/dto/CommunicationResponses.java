@@ -23,7 +23,8 @@ public final class CommunicationResponses {
     }
 
     public record Notification(String id, String type, String title, String body,
-                               String link, Instant createdAt, Instant readAt) {
+                               String senderName, String contextLabel, String link,
+                               Instant createdAt, Instant readAt) {
     }
 
     public record FeedUpdate(String id, String authorName, String title, LocalDateTime startsAt,

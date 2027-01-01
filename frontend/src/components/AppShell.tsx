@@ -1,16 +1,22 @@
 import { Bell, LogOut, Menu, MessageSquare } from 'lucide-react';
 import { Client } from '@stomp/stompjs';
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { api, webSocketUrl } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { Sidebar } from './Sidebar';
+import { ThemeToggle } from './ThemeToggle';
 import './AppShell.css';
 
 interface FloatingPosition {
   right: number;
   bottom: number;
 }
+
+type FloatingStyle = CSSProperties & {
+  '--floating-right'?: string;
+  '--floating-bottom'?: string;
+};
 
 const floatingPositionKey = 'sargcrm:floating-message-position';
 
@@ -103,6 +109,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [token, refreshUnread]);
 
   const today = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }).format(new Date());
+  const floatingStyle: FloatingStyle | undefined = floatingPosition ? {
+    '--floating-right': `${floatingPosition.right}px`,
+    '--floating-bottom': `${floatingPosition.bottom}px`,
+  } : undefined;
 
   function clearDragTimer() {
     if (dragTimer.current !== null) {
@@ -135,9 +145,18 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
     event.preventDefault();
     const rect = event.currentTarget.getBoundingClientRect();
+    const rootStyle = window.getComputedStyle(document.documentElement);
+    const safeRight = Number.parseFloat(rootStyle.getPropertyValue('--sargcrm-safe-area-right')) || 0;
+    const safeBottom = Number.parseFloat(rootStyle.getPropertyValue('--sargcrm-safe-area-bottom')) || 0;
     const next = {
-      right: Math.max(8, Math.min(window.innerWidth - rect.width - 8, window.innerWidth - event.clientX - rect.width / 2)),
-      bottom: Math.max(8, Math.min(window.innerHeight - rect.height - 8, window.innerHeight - event.clientY - rect.height / 2)),
+      right: Math.max(8, Math.min(
+        window.innerWidth - rect.width - safeRight - 8,
+        window.innerWidth - event.clientX - rect.width / 2 - safeRight,
+      )),
+      bottom: Math.max(8, Math.min(
+        window.innerHeight - rect.height - safeBottom - 8,
+        window.innerHeight - event.clientY - rect.height / 2 - safeBottom,
+      )),
     };
     floatingPositionRef.current = next;
     setFloatingPosition(next);
@@ -173,6 +192,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
           <div className="topbar-right">
             <span className="topbar-date">{unreadError || today}</span>
+            <ThemeToggle />
             <Link to="/notifications" className="icon-button" aria-label="Notifications">
               <Bell size={17} />
               {unread.notifications > 0 && <span className="topbar-count">{unread.notifications > 99 ? '99+' : unread.notifications}</span>}
@@ -187,7 +207,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {location.pathname !== '/messages' && <Link
           to="/messages"
           className={`floating-message${dragging.current ? ' floating-message-dragging' : ''}`}
-          style={{ right: floatingPosition?.right ?? 26, bottom: floatingPosition?.bottom ?? 24 }}
+          style={floatingStyle}
           onPointerDown={startFloatingDrag}
           onPointerMove={moveFloatingDrag}
           onPointerUp={endFloatingDrag}

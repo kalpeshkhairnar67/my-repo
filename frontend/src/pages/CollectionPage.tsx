@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { StatusState } from '../components/StatusState';
+import { StatusState, UploadProgress } from '../components/StatusState';
 import type { CollectionLink, CollectionSubmission, CreatedCollectionLink, PublicCollectionForm } from '../types';
 
 type CollectionInputType = 'text' | 'email' | 'tel' | 'date' | 'number';
@@ -60,6 +60,8 @@ export function CollectionPage() {
   const [links, setLinks] = useState<CollectionLink[]>([]);
   const [submissions, setSubmissions] = useState<CollectionSubmission[]>([]);
   const [newLink, setNewLink] = useState<CreatedCollectionLink | null>(null);
+  const [activeSubmission, setActiveSubmission] = useState<CollectionSubmission | null>(null);
+  const detailsDialog = useRef<HTMLDialogElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -76,6 +78,13 @@ export function CollectionPage() {
     load().catch((cause: unknown) => setError(message(cause, 'Collection records could not be loaded')))
       .finally(() => setLoading(false));
   }, [load]);
+
+  useEffect(() => {
+    const dialog = detailsDialog.current;
+    if (!dialog) return;
+    if (activeSubmission && !dialog.open) dialog.showModal();
+    if (!activeSubmission && dialog.open) dialog.close();
+  }, [activeSubmission]);
 
   async function createLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -146,7 +155,7 @@ export function CollectionPage() {
       <a href={submissionUrl}>{submissionUrl}</a>
     </section>}
     <section className="panel"><h2>Issued links</h2>
-      {links.length === 0 ? <p className="muted">No collection links have been issued.</p> : <div className="table-scroll"><table className="data-table">
+      {links.length === 0 ? <p className="muted">No collection links have been issued.</p> : <div className="table-scroll collection-links-scroll"><table className="data-table">
         <thead><tr><th>Title</th><th>Category</th><th>Executive</th><th>Created</th><th>Expires</th><th>Status</th><th>Action</th></tr></thead>
         <tbody>{links.map((link) => <tr key={link.id}><td>{link.title}</td><td>{link.category}</td><td>{link.executiveName || '—'}</td>
           <td>{new Date(link.createdAt).toLocaleString()}</td><td>{new Date(link.expiresAt).toLocaleString()}</td>
@@ -161,22 +170,65 @@ export function CollectionPage() {
     <section className="panel"><h2>Received submissions</h2>
       {submissions.length === 0 ? <p className="muted">No submissions have been received.</p>
         : submissions.map((submission) => <article className="user-row" key={submission.id}>
-          <div><strong>{submission.customerName} · {submission.company || submission.linkTitle}</strong>
-            <p>{submission.linkTitle} · {submission.category} · {new Date(submission.submittedAt).toLocaleString()}</p>
-            <p>{submission.email} · {submission.phone} · {submission.place}</p>
-            <p>{submission.details}</p>
-            <small>{submission.purpose} · Budget: {submission.budget || '—'} · Timeline: {submission.timeline || '—'}</small>
-            <p><small>Filled by: {submission.filledBy || 'Form link'}</small></p>
-            {Object.entries(submission.extraFields ?? {}).map(([name, value]) => <p key={name}>
-              <strong>{fieldLabel(name)}:</strong> {value}
-            </p>)}
+          <div className="collection-submission-info">
+            <strong>{submission.customerName} · {submission.company || submission.linkTitle}</strong>
+            <p className="collection-submission-preview">{submission.details || submission.purpose || 'No summary provided.'}</p>
+            <small>{submission.linkTitle} · {submission.category} · {new Date(submission.submittedAt).toLocaleString()}</small>
           </div>
-          {submission.file && <button className="button button-secondary" type="button"
-            onClick={() => void download(submission.file!.id, submission.file!.originalFilename)}>
-            Download {submission.file.originalFilename}
-          </button>}
+          <div className="collection-submission-actions">
+            <button className="button button-secondary" type="button" onClick={() => setActiveSubmission(submission)}>
+              Advanced View
+            </button>
+            {submission.file && <button className="button button-secondary" type="button"
+              onClick={() => void download(submission.file!.id, submission.file!.originalFilename)}>
+              Download file
+            </button>}
+          </div>
         </article>)}
     </section>
+    <dialog ref={detailsDialog} className="collection-details-dialog"
+      aria-labelledby="collection-details-title"
+      onClose={() => setActiveSubmission(null)}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) detailsDialog.current?.close();
+      }}>
+      {activeSubmission && <>
+        <div className="collection-details-heading">
+          <div><p className="eyebrow">{activeSubmission.category} submission</p>
+            <h2 id="collection-details-title">{activeSubmission.customerName}</h2></div>
+          <button type="button" className="button button-secondary"
+            onClick={() => detailsDialog.current?.close()}>Close</button>
+        </div>
+        <p className="muted">{activeSubmission.linkTitle} · Received {new Date(activeSubmission.submittedAt).toLocaleString()}</p>
+        <dl className="collection-details-grid">
+          <dt>Company</dt><dd>{activeSubmission.company || '—'}</dd>
+          <dt>Email</dt><dd>{activeSubmission.email || '—'}</dd>
+          <dt>Phone</dt><dd>{activeSubmission.phone || '—'}</dd>
+          <dt>Location</dt><dd>{activeSubmission.place || '—'}</dd>
+          <dt>Purpose</dt><dd>{activeSubmission.purpose || '—'}</dd>
+          <dt>Budget</dt><dd>{activeSubmission.budget || '—'}</dd>
+          <dt>Timeline</dt><dd>{activeSubmission.timeline || '—'}</dd>
+          <dt>Filled by</dt><dd>{activeSubmission.filledBy || 'Form link'}</dd>
+          <dt>Details</dt><dd className="collection-details-long">{activeSubmission.details || '—'}</dd>
+        </dl>
+        {Object.entries(activeSubmission.extraFields ?? {}).filter(([, value]) => value.trim()).length > 0 && <>
+          <h3>Additional information</h3>
+          <dl className="collection-details-grid">
+            {Object.entries(activeSubmission.extraFields ?? {}).filter(([, value]) => value.trim())
+              .map(([name, value]) => <div key={name}>
+                <dt>{fieldLabel(name)}</dt><dd>{value}</dd>
+              </div>)}
+          </dl>
+        </>}
+        {activeSubmission.file && <p className="collection-details-file">
+          <strong>Attachment:</strong> {activeSubmission.file.originalFilename}
+          <button type="button" className="button button-secondary"
+            onClick={() => void download(activeSubmission.file!.id, activeSubmission.file!.originalFilename)}>
+            Download file
+          </button>
+        </p>}
+      </>}
+    </dialog>
   </div>;
 }
 
@@ -185,14 +237,26 @@ export function PublicCollectionPage() {
   const [form, setForm] = useState<PublicCollectionForm | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.publicCollectionForm(token)
-      .then(setForm)
-      .catch((cause: unknown) => setError(message(cause, 'This collection link is unavailable')))
-      .finally(() => setLoading(false));
+    const controller = new AbortController();
+    setLoading(true);
+    setForm(null);
+    setError('');
+    api.publicCollectionForm(token, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setForm(result);
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) setError(message(cause, 'This collection link is unavailable'));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [token]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -217,25 +281,31 @@ export function PublicCollectionPage() {
         timeline: String(values.get('timeline') ?? ''),
         details: String(values.get('details') ?? ''),
         extraFields,
-      }, photo);
+      }, photo, photo ? setUploadProgress : undefined);
       setSubmitted(true);
     } catch (cause) {
       setError(message(cause, 'Your information could not be submitted'));
     } finally {
       setSubmitting(false);
+      setUploadProgress(null);
     }
   }
 
   if (loading) return <StatusState loading />;
   if (error && !form) return <StatusState message={error} />;
-  if (submitted) return <main className="auth-page"><section className="auth-card"><h1>Submission received</h1>
-    <p>Thank you. Your information has been securely received.</p></section></main>;
-  return <main className="auth-page"><section className="auth-card public-collection-form">
-    <p className="eyebrow">{form?.category} collection</p><h1>{form?.title}</h1>
-    <p className="muted">This one-time link expires {form && new Date(form.expiresAt).toLocaleString()}.</p>
-    {form?.executiveName && <p className="muted">Executive: {form.executiveName}</p>}
-    {error && <p className="form-error" role="alert">{error}</p>}
-    <form className="auth-form" onSubmit={(event) => void submit(event)}>
+  if (submitted) return <main className="public-intake-shell">
+    <div className="public-intake-brand"><img src="/brand/sarg-mark.svg" alt="" /><span>Sarg Softech · Executive collection</span></div>
+    <section className="auth-card public-intake-card"><h1>Submission received</h1>
+      <p>Thank you. Your information has been received.</p></section>
+  </main>;
+  return <main className="public-intake-shell">
+    <div className="public-intake-brand"><img src="/brand/sarg-mark.svg" alt="" /><span>Sarg Softech · Executive collection</span></div>
+    <section className="auth-card public-intake-card">
+      <p className="eyebrow">{form?.category} collection</p><h1>{form?.title}</h1>
+      <p className="muted">This one-time link expires {form && new Date(form.expiresAt).toLocaleString()}.</p>
+      {form?.executiveName && <p className="public-intake-executive">Collected by <strong>{form.executiveName}</strong></p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <form className="auth-form" onSubmit={(event) => void submit(event)}>
       {form?.category === 'GP' ? <div className="page-stack">
         {gpSections.map((section, index) => <details key={section.title} open={index === 0}>
           <summary>{section.title}</summary>
@@ -253,10 +323,12 @@ export function PublicCollectionPage() {
         <label>Details<textarea name="details" maxLength={3000} rows={4} /></label>
         <DynamicFields fields={websiteFields} />
       </>}
-      <label>Photo (optional)<input type="file" name="photo" accept="image/png,image/jpeg" /></label>
+      <label>Photo (optional)<input type="file" name="photo" accept="image/png,image/jpeg" disabled={submitting} /></label>
+      {uploadProgress !== null && <UploadProgress label="Photo upload" value={uploadProgress} />}
       <button type="submit" className="button button-primary" disabled={submitting}>{submitting ? 'Submitting…' : 'Submit information'}</button>
     </form>
-  </section></main>;
+    </section>
+  </main>;
 }
 
 function message(cause: unknown, fallback: string): string {

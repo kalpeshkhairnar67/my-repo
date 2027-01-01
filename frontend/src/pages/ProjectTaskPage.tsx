@@ -1,8 +1,8 @@
 import { ClipboardList, Plus, Send, FolderKanban, Paperclip, Download } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { StatusState } from '../components/StatusState';
+import { StatusState, UploadProgress } from '../components/StatusState';
 import type { DailyReport, DirectoryUser, ProjectFile, ProjectRecord, TaskComment, TaskRecord } from '../types';
 
 export function ProjectTaskPage() {
@@ -10,6 +10,7 @@ export function ProjectTaskPage() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [directory, setDirectory] = useState<DirectoryUser[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [reports, setReports] = useState<DailyReport[]>([]);
   const [selectedTask, setSelectedTask] = useState('');
@@ -20,7 +21,9 @@ export function ProjectTaskPage() {
   const [reportFiles, setReportFiles] = useState<ProjectFile[]>([]);
   const [comment, setComment] = useState('');
   const [loading, setLoading] = useState(true);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const uploadLock = useRef(false);
 
   const selectedProject = useMemo(
     () => projects.find((project) => project.id === selectedProjectId) ?? null,
@@ -39,12 +42,13 @@ export function ProjectTaskPage() {
       : available[0]?.id ?? '');
   }, [token]);
 
-  const loadProjectData = useCallback(async () => {
+  const loadProjectData = useCallback(async (signal?: AbortSignal) => {
     if (!token) return;
     const [visibleTasks, visibleReports] = await Promise.all([
-      api.projectTasks(token, selectedProjectId || undefined),
-      api.dailyReports(token, selectedProjectId || undefined),
+      api.projectTasks(token, selectedProjectId || undefined, signal),
+      api.dailyReports(token, selectedProjectId || undefined, signal),
     ]);
+    if (signal?.aborted) return;
     setTasks(visibleTasks);
     setReports(visibleReports);
     setSelectedTask((current) => current && visibleTasks.some((task) => task.id === current)
@@ -60,8 +64,13 @@ export function ProjectTaskPage() {
   }, [loadProjects]);
 
   useEffect(() => {
-    loadProjectData().catch((cause: unknown) =>
-      setError(cause instanceof Error ? cause.message : 'Tasks and reports could not be loaded'));
+    const controller = new AbortController();
+    loadProjectData(controller.signal).catch((cause: unknown) => {
+      if (!controller.signal.aborted) {
+        setError(cause instanceof Error ? cause.message : 'Tasks and reports could not be loaded');
+      }
+    });
+    return () => controller.abort();
   }, [loadProjectData]);
 
   useEffect(() => {
@@ -70,12 +79,22 @@ export function ProjectTaskPage() {
       setTaskFiles([]);
       return;
     }
-    Promise.all([api.taskComments(token, selectedTask), api.taskFiles(token, selectedTask)])
+    const controller = new AbortController();
+    Promise.all([
+      api.taskComments(token, selectedTask, controller.signal),
+      api.taskFiles(token, selectedTask, controller.signal),
+    ])
       .then(([taskComments, files]) => {
+        if (controller.signal.aborted) return;
         setComments(taskComments);
         setTaskFiles(files);
       })
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Task discussion could not be loaded'));
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(cause instanceof Error ? cause.message : 'Task discussion could not be loaded');
+        }
+      });
+    return () => controller.abort();
   }, [token, selectedTask]);
 
   useEffect(() => {
@@ -83,9 +102,17 @@ export function ProjectTaskPage() {
       setProjectFiles([]);
       return;
     }
-    api.projectFiles(token, selectedProjectId)
-      .then(setProjectFiles)
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Project documents could not be loaded'));
+    const controller = new AbortController();
+    api.projectFiles(token, selectedProjectId, controller.signal)
+      .then((files) => {
+        if (!controller.signal.aborted) setProjectFiles(files);
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(cause instanceof Error ? cause.message : 'Project documents could not be loaded');
+        }
+      });
+    return () => controller.abort();
   }, [token, selectedProjectId]);
 
   useEffect(() => {
@@ -93,9 +120,17 @@ export function ProjectTaskPage() {
       setReportFiles([]);
       return;
     }
-    api.reportFiles(token, selectedReportId)
-      .then(setReportFiles)
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Report attachments could not be loaded'));
+    const controller = new AbortController();
+    api.reportFiles(token, selectedReportId, controller.signal)
+      .then((files) => {
+        if (!controller.signal.aborted) setReportFiles(files);
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(cause instanceof Error ? cause.message : 'Report attachments could not be loaded');
+        }
+      });
+    return () => controller.abort();
   }, [token, selectedReportId]);
 
   async function createProject(event: FormEvent<HTMLFormElement>) {
@@ -103,8 +138,10 @@ export function ProjectTaskPage() {
     if (!token) return;
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    const memberIds = Array.from(formElement.querySelector<HTMLSelectElement>('[name="members"]')?.selectedOptions ?? [])
-      .map((option) => option.value);
+    if (selectedMemberIds.length === 0) {
+      setError('Select at least one project member.');
+      return;
+    }
     const modules = String(form.get('modules') ?? '').split(',').map((name) => name.trim()).filter(Boolean);
     try {
       const created = await api.createProject(token, {
@@ -116,10 +153,11 @@ export function ProjectTaskPage() {
         endDate: String(form.get('endDate') ?? '') || undefined,
         description: String(form.get('description')),
         requirements: String(form.get('requirements')),
-        memberIds,
+        memberIds: selectedMemberIds,
         modules,
       });
       formElement.reset();
+      setSelectedMemberIds([]);
       await loadProjects();
       setSelectedProjectId(created.id);
     } catch (cause) {
@@ -212,20 +250,26 @@ export function ProjectTaskPage() {
   }
 
   async function attachFile(target: 'project' | 'task' | 'report', id: string, file?: File) {
-    if (!token || !file) return;
+    if (!token || !file || uploadLock.current) return;
+    uploadLock.current = true;
+    setUploadProgress(0);
+    setError('');
     try {
       if (target === 'project') {
-        await api.uploadProjectFile(token, id, file);
+        await api.uploadProjectFile(token, id, file, setUploadProgress);
         setProjectFiles(await api.projectFiles(token, id));
       } else if (target === 'task') {
-        await api.uploadTaskFile(token, id, file);
+        await api.uploadTaskFile(token, id, file, setUploadProgress);
         setTaskFiles(await api.taskFiles(token, id));
       } else {
-        await api.uploadReportFile(token, id, file);
+        await api.uploadReportFile(token, id, file, setUploadProgress);
         setReportFiles(await api.reportFiles(token, id));
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Attachment could not be uploaded');
+    } finally {
+      uploadLock.current = false;
+      setUploadProgress(null);
     }
   }
 
@@ -259,6 +303,7 @@ export function ProjectTaskPage() {
         </label>
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
+      {uploadProgress !== null && <UploadProgress label="Project attachment" value={uploadProgress} />}
 
       {canCreateProject && <form className="panel project-form" onSubmit={(event) => void createProject(event)}>
         <h2><FolderKanban size={17} /> Create a project</h2>
@@ -275,9 +320,21 @@ export function ProjectTaskPage() {
           <label>Start date<input name="startDate" type="date" required /></label>
           <label>End date<input name="endDate" type="date" /></label>
           <label>Modules<input name="modules" placeholder="Design, API, QA" /></label>
-          <label>Members<select name="members" multiple size={4} required>
-            {directory.filter((person) => ['EMPLOYEE', 'TEAM_LEADER', 'PROJECT_MANAGER'].includes(person.role)).map((person) => <option key={person.id} value={person.id}>{person.displayName} · {person.role.replace('_', ' ')}</option>)}
-          </select></label>
+          <fieldset className="project-member-selector">
+            <legend>Members</legend>
+            <div className="project-member-list">
+              {directory.filter((person) => ['EMPLOYEE', 'TEAM_LEADER', 'PROJECT_MANAGER'].includes(person.role)).map((person) => (
+                <label className="project-member-option" key={person.id}>
+                  <input type="checkbox" checked={selectedMemberIds.includes(person.id)}
+                    onChange={(event) => setSelectedMemberIds((current) => event.target.checked
+                      ? [...current, person.id]
+                      : current.filter((id) => id !== person.id))} />
+                  <span><strong>{person.displayName}</strong><small>{person.role.replace(/_/g, ' ')}</small></span>
+                </label>
+              ))}
+            </div>
+            <small>{selectedMemberIds.length} member{selectedMemberIds.length === 1 ? '' : 's'} selected</small>
+          </fieldset>
           <label>Description<textarea name="description" rows={2} required maxLength={2000} /></label>
           <label>Requirements<textarea name="requirements" rows={2} required /></label>
         </div>
@@ -303,7 +360,7 @@ export function ProjectTaskPage() {
 
       {selectedProject && <section className="panel project-files">
         <h2><Paperclip size={16} /> Project documents</h2>
-        {canManageTasks && <label className="file-upload-button">Upload project document<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" onChange={(event) => void attachFile('project', selectedProject.id, event.target.files?.[0])} /></label>}
+        {canManageTasks && <label className="file-upload-button">Upload project document<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" disabled={uploadProgress !== null} onChange={(event) => void attachFile('project', selectedProject.id, event.target.files?.[0])} /></label>}
         <FileList files={projectFiles} onDownload={(file) => void downloadFile(file)} />
       </section>}
 
@@ -346,7 +403,7 @@ export function ProjectTaskPage() {
       </section>}
       {selectedTask && <section className="panel project-files">
         <h2><Paperclip size={16} /> Task attachments</h2>
-        <label className="file-upload-button">Attach file<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" onChange={(event) => void attachFile('task', selectedTask, event.target.files?.[0])} /></label>
+        <label className="file-upload-button">Attach file<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" disabled={uploadProgress !== null} onChange={(event) => void attachFile('task', selectedTask, event.target.files?.[0])} /></label>
         <FileList files={taskFiles} onDownload={(file) => void downloadFile(file)} />
       </section>}
 
@@ -364,7 +421,7 @@ export function ProjectTaskPage() {
         {reports.length === 0 ? <p className="muted">No daily reports are visible in this scope.</p> : (
           <div className="table-scroll"><table className="data-table">
             <thead><tr><th>Date</th><th>Employee</th><th>Project</th><th>Hours</th><th>Work done</th><th>Blockers</th><th>Next plan</th><th>Files</th></tr></thead>
-            <tbody>{reports.map((report) => <tr key={report.id}><td>{report.reportDate}</td><td>{report.userName}</td><td>{report.projectName}</td><td>{report.hours}</td><td>{report.workDone}</td><td>{report.blockers || '—'}</td><td>{report.nextPlan || '—'}</td><td><button type="button" className="task-title-button" onClick={() => setSelectedReportId(report.id)}>Files</button>{report.userId === user?.id && <label className="file-upload-button compact">Upload<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" onChange={(event) => void attachFile('report', report.id, event.target.files?.[0])} /></label>}</td></tr>)}</tbody>
+            <tbody>{reports.map((report) => <tr key={report.id}><td>{report.reportDate}</td><td>{report.userName}</td><td>{report.projectName}</td><td>{report.hours}</td><td>{report.workDone}</td><td>{report.blockers || '—'}</td><td>{report.nextPlan || '—'}</td><td><button type="button" className="task-title-button" onClick={() => setSelectedReportId(report.id)}>Files</button>{report.userId === user?.id && <label className="file-upload-button compact">Upload<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" disabled={uploadProgress !== null} onChange={(event) => void attachFile('report', report.id, event.target.files?.[0])} /></label>}</td></tr>)}</tbody>
           </table></div>
         )}
         {selectedReportId && <div className="report-files"><h3>Selected report attachments</h3><FileList files={reportFiles} onDownload={(file) => void downloadFile(file)} /></div>}

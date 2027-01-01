@@ -28,7 +28,7 @@ export function SetupPage() {
   return (
     <div className="auth-layout auth-layout-setup">
       <section className="auth-visual">
-        <img src="/brand/sarg-logo.png" alt="Sarg Softech" />
+        <img src="/brand/sarg-mark.svg" alt="Sarg Softech" />
         <div>
           <small className="auth-kicker">FIRST-RUN SETUP</small>
           <h1>Create the first Admin.</h1>

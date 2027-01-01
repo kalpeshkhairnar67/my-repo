@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useLocation } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { StatusState } from '../components/StatusState';
+import { StatusState, UploadProgress } from '../components/StatusState';
 import type {
   ComplaintRecord, HiringCandidate, HrFile, OnboardingRecord, PerformanceRecord, UserProfile,
 } from '../types';
@@ -164,6 +164,8 @@ function HiringPage() {
   const [selected, setSelected] = useState<HiringCandidate | null>(null);
   const [candidateFiles, setCandidateFiles] = useState<HrFile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [uploadingCandidateId, setUploadingCandidateId] = useState('');
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -181,9 +183,17 @@ function HiringPage() {
       setCandidateFiles([]);
       return;
     }
-    api.candidateFiles(token, selected.id)
-      .then(setCandidateFiles)
-      .catch((cause: unknown) => setError(message(cause, 'Candidate documents could not be loaded')));
+    const controller = new AbortController();
+    api.candidateFiles(token, selected.id, controller.signal)
+      .then((files) => {
+        if (!controller.signal.aborted) setCandidateFiles(files);
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(message(cause, 'Candidate documents could not be loaded'));
+        }
+      });
+    return () => controller.abort();
   }, [token, selected]);
 
   async function createCandidate(event: FormEvent<HTMLFormElement>) {
@@ -215,13 +225,19 @@ function HiringPage() {
   }
 
   async function upload(candidateId: string, file?: File) {
-    if (!token || !file) return;
+    if (!token || !file || uploadingCandidateId) return;
+    setUploadingCandidateId(candidateId);
+    setUploadProgress(0);
+    setError('');
     try {
-      await api.uploadCandidateFile(token, candidateId, file);
+      await api.uploadCandidateFile(token, candidateId, file, setUploadProgress);
       setSelected(records.find((candidate) => candidate.id === candidateId) ?? null);
       setCandidateFiles(await api.candidateFiles(token, candidateId));
     } catch (cause) {
       setError(message(cause, 'Candidate document could not be uploaded'));
+    } finally {
+      setUploadingCandidateId('');
+      setUploadProgress(null);
     }
   }
 
@@ -251,9 +267,10 @@ function HiringPage() {
             <option value="NEW">New</option><option value="SCREENING">Screening</option><option value="INTERVIEW">Interview</option><option value="SELECTED">Selected</option><option value="REJECTED">Rejected</option>
           </select></td>
           <td><button type="button" className="button button-secondary" onClick={() => setSelected(candidate)}>View files</button>
-            <label className="file-upload-button compact">Upload<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" onChange={(event) => void upload(candidate.id, event.target.files?.[0])} /></label></td>
+            <label className="file-upload-button compact">{uploadingCandidateId === candidate.id ? `Uploading ${uploadProgress ?? 0}%` : 'Upload'}<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" disabled={Boolean(uploadingCandidateId)} onChange={(event) => void upload(candidate.id, event.target.files?.[0])} /></label></td>
         </tr>)}</tbody>
       </table></div>}
+      {uploadProgress !== null && <UploadProgress label="Candidate document" value={uploadProgress} />}
       {selected && <div className="report-files"><h3>{selected.fullName} documents</h3><HrFileList files={candidateFiles} token={token} /></div>}
     </section>
   </div>;
@@ -264,6 +281,8 @@ function OnboardingPage() {
   const [records, setRecords] = useState<OnboardingRecord[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [uploadingRecordId, setUploadingRecordId] = useState('');
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
   const isHr = user?.role === 'ADMIN' || user?.role === 'HR';
 
@@ -308,12 +327,18 @@ function OnboardingPage() {
   }
 
   async function upload(recordId: string, file?: File) {
-    if (!token || !file) return;
+    if (!token || !file || uploadingRecordId) return;
+    setUploadingRecordId(recordId);
+    setUploadProgress(0);
+    setError('');
     try {
-      await api.uploadOnboardingFile(token, recordId, file);
+      await api.uploadOnboardingFile(token, recordId, file, setUploadProgress);
       await load();
     } catch (cause) {
       setError(message(cause, 'Onboarding document could not be uploaded'));
+    } finally {
+      setUploadingRecordId('');
+      setUploadProgress(null);
     }
   }
 
@@ -337,7 +362,8 @@ function OnboardingPage() {
         <ul className="capability-list">{record.items.map((item) => <li key={item.id}>
           <label className="active-toggle"><input type="checkbox" checked={item.completed} onChange={(event) => void setCompleted(record, item.id, event.target.checked)} />{item.title}</label>
         </li>)}</ul>
-        <label className="file-upload-button">Upload onboarding document<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" onChange={(event) => void upload(record.id, event.target.files?.[0])} /></label>
+        <label className="file-upload-button">{uploadingRecordId === record.id ? `Uploading ${uploadProgress ?? 0}%` : 'Upload onboarding document'}<input type="file" accept="image/png,image/jpeg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" disabled={Boolean(uploadingRecordId)} onChange={(event) => void upload(record.id, event.target.files?.[0])} /></label>
+        {uploadingRecordId === record.id && uploadProgress !== null && <UploadProgress label="Onboarding document" value={uploadProgress} />}
         <HrFileList files={record.files} token={token} />
       </section>)}
   </div>;
